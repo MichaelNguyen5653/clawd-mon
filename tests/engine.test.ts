@@ -18,6 +18,8 @@ import {
   encodeSync,
   isSyncMessage,
   remoteSessions,
+  syncQuestion,
+  syncSender,
   mergeSaves,
   dragFactor,
   execute,
@@ -1503,11 +1505,13 @@ describe('sync between machines', () => {
 
   test('a sync message round-trips; anything else is refused without a save', async () => {
     const a = withBox([hatched(1, 8, { uid: 'x' })], 'a1', { pending: 55 })
-    const text = encodeSync(a)
+    const text = encodeSync({ kind: 'offer', save: a })
     expect(text.startsWith('CLAWDMON-SYNC v1 ')).toBe(true)
     const back = decodeSync(text, DEX)
+    expect('save' in back && back.kind).toBe('offer')
     expect('save' in back && back.save.box[0]!.uid).toBe('x')
     expect('save' in back && back.save.pending).toBe(0)
+    expect(decodeSync(encodeSync({ kind: 'declined', reason: 'busy' }), DEX)).toEqual({ kind: 'declined', reason: 'busy' })
     expect('error' in decodeSync('CLAWDMON-SYNC v1 {not json', DEX)).toBe(true)
     expect('error' in decodeSync('CLAWDMON-SYNC v9 {}', DEX)).toBe(true)
     expect('error' in decodeSync('hello', DEX)).toBe(true)
@@ -1529,7 +1533,7 @@ describe('sync command and delivery', () => {
 
   test('a sync message wrapped by the delivery still decodes', async () => {
     const a = withBox([hatched(1, 8, { uid: 'x' })], 'a1')
-    const wrapped = '<cross-session-message from="bridge:s" from-name="a">' + encodeSync(a) + '</cross-session-message>'
+    const wrapped = '<cross-session-message from="bridge:s" from-name="a">' + encodeSync({ kind: 'reply', save: a }) + '</cross-session-message>'
     expect(isSyncMessage(wrapped)).toBe(true)
     const back = decodeSync(wrapped, DEX)
     expect('save' in back && back.save.box[0]!.uid).toBe('x')
@@ -1562,5 +1566,29 @@ describe('sync session list', () => {
 
   test('nothing listed: empty', async () => {
     expect(remoteSessions('No peer sessions.')).toEqual([])
+  })
+})
+
+describe('sync offer on the receiving machine', () => {
+  test('the sender comes from the delivery envelope', async () => {
+    const text = '<cross-session-message from="bridge:session_01Ab" from-name="Clawdmon Project" from-mode="prompting">x</cross-session-message>'
+    expect(syncSender(text)).toEqual({ address: 'bridge:session_01Ab', name: 'Clawdmon Project' })
+    expect(syncSender('no envelope')).toBeNull()
+  })
+
+  test('the merge names each conflict: the same Pokémon in two versions', async () => {
+    const a = withBox([hatched(1, 8, { uid: 'x' }), hatched(25, 5, { id: 'a2', uid: 'p' })], 'a1')
+    const b = withBox([hatched(2, 20, { uid: 'y' }), hatched(25, 5, { id: 'a2', uid: 'p' })], 'a1')
+    const { summary } = mergeSaves(a, b, DEX)
+    expect(summary.conflicts).toEqual(['keeps Ivysaur Lv 20 over Bulbasaur Lv 8'])
+  })
+
+  test('the question shows the counts and the conflicts', async () => {
+    const q = syncQuestion('snowflake', { added: 2, replaced: 1, kept: 3, dropped: 0, conflicts: ['keeps Ivysaur Lv 20 over Bulbasaur Lv 8'] })
+    expect(q).toMatch(/snowflake/)
+    expect(q).toMatch(/2 new/)
+    expect(q).toMatch(/keeps Ivysaur Lv 20 over Bulbasaur Lv 8/)
+    expect(q.trim().endsWith('?')).toBe(true)
+    expect(syncQuestion('snowflake', { added: 0, replaced: 0, kept: 1, dropped: 0, conflicts: [] })).toMatch(/no conflicts/)
   })
 })

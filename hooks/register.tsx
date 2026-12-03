@@ -33,7 +33,10 @@ import {
   isSyncMessage,
   mergeSaves,
   remoteSessions,
+  syncQuestion,
+  syncSender,
   type RemoteSession,
+  type SyncMessage,
   observeContext,
   observeTurn,
   overview,
@@ -376,52 +379,119 @@ async function settleCompact($: EngineInterface): Promise<void> {
 
 let starting: Promise<void> = Promise.resolve()
 
-/** How long /clawd-mon sync stays armed. */
-const SYNC_ARM_MS = 10 * 60_000
-/** Armed sync in this session: until when, what is done, and the last session list shown. */
-let sync: { until: number; sent: boolean; received: boolean; targets: RemoteSession[] } | null = null
+/** How long a sync started here waits for the other machine's answer. */
+const SYNC_WAIT_MS = 10 * 60_000
+/** The last session list /clawd-mon sync showed, so /clawd-mon sync <n> can pick from it. */
+let syncTargets: RemoteSession[] = []
+/** A sync started here, waiting for the other machine's reply. */
+let syncWait: { to: string; until: number } | null = null
+/** An offer from another machine is waiting for this user's answer: one at a time. */
+let offerOpen = false
+
+/** Sends a sync message; a refused or failed send reads as not delivered, with why. */
+async function sendSync($: EngineInterface, to: string, msg: SyncMessage): Promise<{ isDelivered: boolean; reason?: string }> {
+  return $.session.send({ to, text: encodeSync(msg) }).catch((err: unknown) => ({ isDelivered: false, reason: String(err) }))
+}
 
 /**
- * /clawd-mon sync: arms for 10 minutes. With no target, lists the other machines' Remote Control
- * sessions; with one (a list number or a name), sends this save there.
+ * /clawd-mon sync, run on one machine only. With no target, lists the other machines' Remote
+ * Control sessions; with one (a list number or a name), offers this save there and waits 10
+ * minutes for the other user's answer.
  */
 async function runSync($: EngineInterface, steps: string, to: string | null): Promise<string> {
-  const now = await $.clock.now()
-  if (sync === null || sync.until < now) sync = { until: now + SYNC_ARM_MS, sent: false, received: false, targets: [] }
-  else sync.until = now + SYNC_ARM_MS
-  const armed = sync
-
   if (to === null) {
     try {
       // Core sets `text`; a hook that answered the call itself may leave only `result`.
       const r = (await $.tool.call({ tool: 'ListAgents' })) as { text?: string; result?: unknown }
       const fromResult = typeof r.result === 'string' ? r.result : (r.result as { text?: unknown } | undefined)?.text
-      armed.targets = remoteSessions(r.text ?? (typeof fromResult === 'string' ? fromResult : ''))
+      syncTargets = remoteSessions(r.text ?? (typeof fromResult === 'string' ? fromResult : ''))
     } catch {
-      armed.targets = []
+      syncTargets = []
     }
-    const list = armed.targets.length
-      ? armed.targets.map((t, i) => `${i + 1}. ${t.name}`).join('\n')
+    const list = syncTargets.length
+      ? syncTargets.map((t, i) => `${i + 1}. ${t.name}`).join('\n')
       : 'No other Remote Control session found. Turn Remote Control on in both sessions, then run /clawd-mon sync again.'
     return `${steps}\n\nOther machines' sessions:\n${list}`
   }
 
   const n = /^#?\d+$/.test(to) ? Number(to.replace('#', '')) : NaN
-  const address = Number.isNaN(n) ? to : armed.targets[n - 1]?.address
+  const address = Number.isNaN(n) ? to : syncTargets[n - 1]?.address
   if (address === undefined) return `No session ${to} in the list. Run /clawd-mon sync to list them.`
   const dex = await loadDex($)
-  const save = await loadSave($, dex)
-  const sent = await $.session.send({ to: address, text: encodeSync(save) }).catch((err: unknown) => ({
-    isDelivered: false as const,
-    reason: String(err),
-  }))
+  const sent = await sendSync($, address, { kind: 'offer', save: await loadSave($, dex) })
   if (!sent.isDelivered) return `Not sent to ${address}: ${sent.reason}`
-  armed.sent = true
-  if (armed.received) {
-    sync = null
-    return `Sent to ${address}. Both saves are merged; sync is done.`
+  syncWait = { to: address, until: (await $.clock.now()) + SYNC_WAIT_MS }
+  return `Sync offered to ${address}. Its user sees what would change and confirms there; this box merges when the answer comes back (up to 10 minutes).`
+}
+
+/** An offer from another machine: check it, show the user what changes, apply only on Sync, answer back. */
+async function answerOffer($: EngineInterface, dex: Dex, remote: Save, sender: { address: string; name: string } | null): Promise<void> {
+  const who = sender?.name ?? 'another machine'
+  const decline = async (reason: string) => {
+    if (sender) await sendSync($, sender.address, { kind: 'declined', reason })
   }
-  return `Sent to ${address}. Run /clawd-mon sync <this session> on the other machine; its save merges here when it arrives.`
+  if (offerOpen) {
+    $.ui.toast(`Clawd-mon sync from ${who} refused: another sync is waiting for an answer.`)
+    await decline('another sync is waiting for an answer there')
+    return
+  }
+  offerOpen = true
+  try {
+    const preview = mergeSaves(await loadSave($, dex), remote, dex).summary
+    let answer = 'Cancel'
+    try {
+      answer = await $.ui.ask(syncQuestion(who, preview), { options: ['Sync', 'Cancel'], header: 'Clawd-mon' })
+    } catch {
+      // Dismissed, or nobody to ask: nothing changes.
+    }
+    if (answer !== 'Sync') {
+      $.ui.toast(`Clawd-mon sync from ${who} cancelled. Nothing changed.`)
+      await decline('cancelled by the user there')
+      return
+    }
+    let before: Save | null = null
+    const summary = await mutate($, dex, save => {
+      before = save
+      const r = mergeSaves(save, remote, dex)
+      return { save: ensureTarget(r.save, dex), value: r.summary }
+    })
+    $.ui.toast(`Clawd-mon synced from ${who}: ${summary.added} new, ${summary.replaced} took ${who}'s higher level, ${summary.kept} kept.`)
+    const reply = sender && before ? await sendSync($, sender.address, { kind: 'reply', save: before }) : null
+    if (!reply?.isDelivered) $.ui.toast(`Clawd-mon could not send this box back to ${who}; run /clawd-mon sync from here to finish.`)
+  } finally {
+    offerOpen = false
+  }
+}
+
+/** Any sync message that arrived: an offer to answer, or the answer to a sync started here. */
+async function handleSync($: EngineInterface, text: string): Promise<void> {
+  const dex = await loadDex($)
+  const msg = decodeSync(text, dex)
+  const sender = syncSender(text)
+  const who = sender?.name ?? 'another machine'
+  if ('error' in msg) {
+    $.ui.toast(`Clawd-mon sync from ${who} refused: ${msg.error}.`)
+    if (sender) await sendSync($, sender.address, { kind: 'declined', reason: msg.error })
+    return
+  }
+  if (msg.kind === 'offer') return answerOffer($, dex, msg.save, sender)
+
+  const waiting = syncWait !== null && syncWait.until >= (await $.clock.now())
+  if (!waiting) {
+    $.ui.toast(`Clawd-mon sync answer from ${who} ignored: no sync is waiting here. Run /clawd-mon sync again.`)
+    return
+  }
+  syncWait = null
+  if (msg.kind === 'declined') {
+    $.ui.toast(`${who} declined the clawd-mon sync${msg.reason ? `: ${msg.reason}` : ''}. Nothing changed.`)
+    return
+  }
+  const remote = msg.save
+  const summary = await mutate($, dex, save => {
+    const r = mergeSaves(save, remote, dex)
+    return { save: ensureTarget(r.save, dex), value: r.summary }
+  })
+  $.ui.toast(`Clawd-mon synced with ${who}: ${summary.added} new, ${summary.replaced} took ${who}'s higher level, ${summary.kept} kept.`)
 }
 
 /** Session-start work that must not hold up the first prompt: one save read, then the readings. */
@@ -648,29 +718,10 @@ export const register: Register = (on, options) => {
     return { text: result.text }
   })
 
-  // A sync save from the user's other machine: never reaches the model. Merged only while armed.
+  // Sync messages from the user's other machine: taken before the model sees them, handled in the background.
   on('session.receive', async ($, e, next) => {
     if (!isSyncMessage(e.text)) return next(e)
-    const now = await $.clock.now()
-    if (sync === null || sync.until < now) {
-      $.ui.toast('Clawd-mon sync offer ignored: run /clawd-mon sync to accept one.')
-      return { consumed: 'clawd-mon sync: not armed' }
-    }
-    const dex = await loadDex($)
-    const got = decodeSync(e.text, dex)
-    if ('error' in got) {
-      $.ui.toast(`Clawd-mon sync failed: ${got.error}.`)
-      return { consumed: 'clawd-mon sync: unreadable' }
-    }
-    const summary = await mutate($, dex, save => {
-      const r = mergeSaves(save, got.save, dex)
-      return { save: ensureTarget(r.save, dex), value: r.summary }
-    })
-    $.ui.toast(
-      `Clawd-mon synced: ${summary.added} new, ${summary.replaced} took the other machine's higher level, ${summary.kept} kept.`,
-    )
-    sync.received = true
-    if (sync.sent) sync = null
+    void handleSync($, e.text).catch(() => undefined)
     return { consumed: 'clawd-mon sync' }
   })
 

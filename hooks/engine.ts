@@ -793,7 +793,14 @@ export function applyCompact(
 
 // ---------- sync between machines ----------
 
-export type MergeSummary = { added: number; replaced: number; kept: number; dropped: number }
+export type MergeSummary = {
+  added: number
+  replaced: number
+  kept: number
+  dropped: number
+  /** The same Pokémon in two different versions: "keeps Ivysaur Lv 20 over Bulbasaur Lv 8". */
+  conflicts: string[]
+}
 
 /**
  * Orders two entries for "keep the higher level": a hatched mon over an egg, then level, then XP,
@@ -865,11 +872,20 @@ export function mergeSaves(local: Save, remote: Save, dex: Dex): { save: Save; s
   let box: Entry[] = []
   let replaced = 0
   let kept = 0
+  const conflicts: string[] = []
+  const same = (a: Entry, b: Entry) => JSON.stringify({ ...a, id: '' }) === JSON.stringify({ ...b, id: '' })
   for (const m of mine) {
     const t = pair.get(m)
     if (!t) {
       box.push(m)
-    } else if (compareEntries(m, t, dex) >= 0) {
+      continue
+    }
+    const mineWins = compareEntries(m, t, dex) >= 0
+    if (!same(m, t)) {
+      const [won, lost] = mineWins ? [m, t] : [t, m]
+      conflicts.push(`keeps ${entryLabel(won, dex)} over ${entryLabel(lost, dex)}`)
+    }
+    if (mineWins) {
       kept += 1
       box.push(m)
     } else {
@@ -907,16 +923,43 @@ export function mergeSaves(local: Save, remote: Save, dex: Dex): { save: Save; s
       strike: Math.max(local.streaks.strike, remote.streaks.strike),
     },
   }
-  return { save, summary: { added, replaced, kept, dropped: local.box.length - mine.length } }
+  return { save, summary: { added, replaced, kept, dropped: local.box.length - mine.length, conflicts } }
+}
+
+/** The receiving machine's question before it applies an offer: what changes, and every conflict. */
+export function syncQuestion(from: string, s: MergeSummary): string {
+  const lines = [
+    `Sync clawd-mon from ${from}? This box gets ${s.added} new, ${s.replaced} take ${from}'s higher level, ${s.kept} stay as they are${s.dropped ? `, ${s.dropped} released there go` : ''}.`,
+    s.conflicts.length ? `Conflicts: ${s.conflicts.join('; ')}.` : 'There are no conflicts.',
+    `Then ${from} gets this box's Pokémon the same way. Apply the sync?`,
+  ]
+  return lines.join(' ')
 }
 
 /** Marks a sync message; the version after it must match on both machines. */
 export const SYNC_PREFIX = 'CLAWDMON-SYNC v1 '
 
-/** The save as the other machine needs it: everything but this machine's bank and readings. */
-export function encodeSync(save: Save): string {
-  const { pending: _pending, growth: _growth, lastContext: _lastContext, rev: _rev, ...synced } = save
-  return SYNC_PREFIX + JSON.stringify(synced)
+/**
+ * What travels between machines: an offer (the starting side's save), the receiver's reply (its
+ * save before it merged), or a decline.
+ */
+export type SyncMessage = { kind: 'offer' | 'reply'; save: Save } | { kind: 'declined'; reason?: string }
+
+/** A sync message as text. A save goes without this machine's bank and readings. */
+export function encodeSync(msg: SyncMessage): string {
+  if (msg.kind === 'declined') return SYNC_PREFIX + JSON.stringify(msg)
+  const { pending: _pending, growth: _growth, lastContext: _lastContext, rev: _rev, ...synced } = msg.save
+  return SYNC_PREFIX + JSON.stringify({ kind: msg.kind, save: synced })
+}
+
+/** Who sent a delivery, from its `<cross-session-message from=... from-name=...>` envelope. */
+export function syncSender(text: string): { address: string; name: string } | null {
+  const head = /<\\?cross-session-message\b([^>]*)>/.exec(text)
+  if (!head) return null
+  const from = /\bfrom="([^"]+)"/.exec(head[1]!)
+  if (!from) return null
+  const name = /\bfrom-name="([^"]*)"/.exec(head[1]!)
+  return { address: from[1]!, name: name?.[1] || from[1]! }
 }
 
 export type RemoteSession = { name: string; address: string }
@@ -942,8 +985,8 @@ export function isSyncMessage(text: string): boolean {
   return SYNC_MARK.test(text)
 }
 
-/** Reads a sync message back into a valid save, or says why it cannot. Wrapper text around it is ignored. */
-export function decodeSync(text: string, dex: Dex): { save: Save } | { error: string } {
+/** Reads a sync message back, its save made valid, or says why it cannot. Wrapper text around it is ignored. */
+export function decodeSync(text: string, dex: Dex): SyncMessage | { error: string } {
   const at = text.search(SYNC_MARK)
   if (at < 0) return { error: 'not a clawd-mon sync message' }
   const body = text.slice(at)
@@ -955,8 +998,12 @@ export function decodeSync(text: string, dex: Dex): { save: Save } | { error: st
   } catch {
     return { error: 'the message was cut off or damaged' }
   }
-  if (!isRecord(raw) || !Array.isArray(raw.box)) return { error: 'the message holds no save' }
-  return { save: sanitizeSave(raw, dex) }
+  if (!isRecord(raw)) return { error: 'the message holds no save' }
+  if (raw.kind === 'declined') return { kind: 'declined', ...(typeof raw.reason === 'string' ? { reason: raw.reason } : {}) }
+  if ((raw.kind !== 'offer' && raw.kind !== 'reply') || !isRecord(raw.save) || !Array.isArray(raw.save.box)) {
+    return { error: 'the message holds no save' }
+  }
+  return { kind: raw.kind, save: sanitizeSave(raw.save, dex) }
 }
 
 // ---------- view model ----------
@@ -1212,9 +1259,9 @@ const USAGE =
 const SYNC_STEPS = [
   'Sync clawd-mon between 2 machines:',
   '1. On both machines, open a session with clawd-mon and turn on Remote Control for it (terminal: /remote-control; Desktop: the Remote Control switch).',
-  '2. Run /clawd-mon sync on both machines. Sync stays armed for 10 minutes.',
-  "3. On each machine, run /clawd-mon sync <n|name> with the other machine's session from the list.",
-  'The same Pokémon keeps its higher level; anything new is added. Pending XP stays where it was earned.',
+  "2. Here only: /clawd-mon sync <n|name> with the other machine's session from the list below.",
+  '3. The other machine shows what would change and any conflicts, and asks its user to confirm. Once confirmed, both boxes merge.',
+  'The same Pokémon keeps its higher level; anything missing on either side is added. Pending XP stays where it was earned.',
 ].join('\n')
 
 function slug(name: string): string {

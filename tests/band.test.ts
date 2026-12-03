@@ -1056,45 +1056,92 @@ describe('actions tab', () => {
 
 describe('sync over Remote Control', () => {
   const LISTING = ['Peer sessions (2):', '  snowflake [3bd685]  ·  Remote Control  ·  idle', '  FL27 [8bf7d5]  ·  Remote Control  ·  offline'].join('\n')
-  const other = (): Save => ({ ...mon(1, 5000), box: [{ ...hatchedEntry('a1', 1, 5000), uid: 'u-bulba' }, { ...hatchedEntry('a2', 25, 900), uid: 'u-pika' }] })
-  const wrapped = (s: Save) => `<cross-session-message from="bridge:session_x" from-name="snowflake">${encodeSync(s)}</cross-session-message>`
-  const receive = ($: Engine, text: string) =>
-    $.session.receive({ origin: { kind: 'peer' }, text } as never) as Promise<{ text?: string; consumed?: string }>
-
-  test('a sync save that arrives unarmed is taken from the model and changes nothing', async ($, on) => {
-    const seen = world(on)
-    seen.store.set('save', { ...mon(1, 5000), box: [{ ...hatchedEntry('a1', 1, 5000), uid: 'u-bulba' }] })
-    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
-    await settle()
-    const r = await receive($, wrapped(other()))
-    expect(r.consumed).toBeDefined()
-    expect((seen.store.get('save') as Save).box).toHaveLength(1)
-    expect(seen.toasts.some(t => /ignored/.test(t))).toBe(true)
-  })
-
-  test('armed: lists the other machine, sends this save, merges theirs', async ($, on) => {
-    const seen = world(on)
+  const mine = (): Save => ({ ...mon(1, 5000), box: [{ ...hatchedEntry('a1', 1, 5000), uid: 'u-bulba' }] })
+  const theirs = (): Save => ({ ...mon(1, 5000), box: [{ ...hatchedEntry('a1', 1, 5000), uid: 'u-bulba' }, { ...hatchedEntry('a2', 25, 900), uid: 'u-pika' }] })
+  const envelope = (body: string) => `<cross-session-message from="bridge:session_A" from-name="snowflake" from-mode="prompting">${body}</cross-session-message>`
+  const receive = ($: Engine, text: string) => $.session.receive({ origin: { kind: 'peer' }, text } as never) as Promise<{ text?: string; consumed?: string }>
+  /** The sends and asks a test sees; `answer` is what the user picks in the dialog. */
+  function wire(on: On, seen: Counters, answer: string) {
     const sent: { to: string; text: string }[] = []
+    const asked: string[] = []
     on('session.send', (_$, e) => {
       sent.push({ to: e.to, text: e.text })
       return { isDelivered: true }
     })
-    seen.toolResult = e => (e.tool === 'ListAgents' ? { result: { text: LISTING } } : undefined)
-    seen.store.set('save', { ...mon(1, 5000), box: [{ ...hatchedEntry('a1', 1, 5000), uid: 'u-bulba' }] })
+    seen.toolResult = e => {
+      if (e.tool === 'ListAgents') return { result: { text: LISTING } }
+      if (e.tool === 'AskUserQuestion') {
+        const q = (e as unknown as { questions: { question: string }[] }).questions[0]!.question
+        asked.push(q)
+        return { result: { questions: [], answers: { [q]: answer } } }
+      }
+      return undefined
+    }
+    return { sent, asked }
+  }
+  const boxUids = (seen: Counters) => (seen.store.get('save') as Save).box.map(e => e.uid).sort()
+
+  test('an offer asks this user once; Sync merges and sends this box back to the sender', async ($, on) => {
+    const seen = world(on)
+    const { sent, asked } = wire(on, seen, 'Sync')
+    seen.store.set('save', mine())
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    await settle()
+    const r = await receive($, envelope(encodeSync({ kind: 'offer', save: theirs() })))
+    expect(r.consumed).toBeDefined()
+    await settle()
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatch(/snowflake/)
+    expect(asked[0]).toMatch(/1 new/)
+    expect(boxUids(seen)).toEqual(['u-bulba', 'u-pika'])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.to).toBe('bridge:session_A')
+    expect(sent[0]!.text).toMatch(/"kind":"reply"/)
+    expect(sent[0]!.text).not.toMatch(/u-pika/) // the box as it was before the merge
+  })
+
+  test('Cancel changes nothing and tells the sender', async ($, on) => {
+    const seen = world(on)
+    const { sent } = wire(on, seen, 'Cancel')
+    seen.store.set('save', mine())
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    await settle()
+    await receive($, envelope(encodeSync({ kind: 'offer', save: theirs() })))
+    await settle()
+    expect(boxUids(seen)).toEqual(['u-bulba'])
+    expect(sent[0]!.text).toMatch(/"kind":"declined"/)
+  })
+
+  test('the starting side lists, offers, then merges the reply without asking', async ($, on) => {
+    const seen = world(on)
+    const { sent, asked } = wire(on, seen, 'Sync')
+    seen.store.set('save', mine())
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     await settle()
     const listed = await $.command.run({ command: PLUGIN, args: 'sync', ...COMMAND })
     expect(JSON.stringify(listed)).toMatch(/1\. snowflake/)
     expect(JSON.stringify(listed)).not.toMatch(/FL27/)
     await $.command.run({ command: PLUGIN, args: 'sync 1', ...COMMAND })
-    expect(sent).toHaveLength(1)
     expect(sent[0]!.to).toBe('snowflake [3bd685]')
-    expect(sent[0]!.text.startsWith('CLAWDMON-SYNC v1 ')).toBe(true)
-    const r = await receive($, wrapped(other()))
+    expect(sent[0]!.text).toMatch(/"kind":"offer"/)
+    await receive($, envelope(encodeSync({ kind: 'reply', save: theirs() })))
+    await settle()
+    expect(asked).toHaveLength(0)
+    expect(boxUids(seen)).toEqual(['u-bulba', 'u-pika'])
+    expect(seen.toasts.some(t => /synced with snowflake: 1 new/.test(t))).toBe(true)
+  })
+
+  test('a reply nobody here is waiting for changes nothing', async ($, on) => {
+    const seen = world(on)
+    wire(on, seen, 'Sync')
+    seen.store.set('save', mine())
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    await settle()
+    const r = await receive($, envelope(encodeSync({ kind: 'reply', save: theirs() })))
+    await settle()
     expect(r.consumed).toBeDefined()
-    const box = (seen.store.get('save') as Save).box
-    expect(box.map(e => e.uid).sort()).toEqual(['u-bulba', 'u-pika'])
-    expect(seen.toasts.some(t => /synced: 1 new/.test(t))).toBe(true)
+    expect(boxUids(seen)).toEqual(['u-bulba'])
+    expect(seen.toasts.some(t => /ignored/.test(t))).toBe(true)
   })
 
   test('ordinary messages pass through untouched', async ($, on) => {

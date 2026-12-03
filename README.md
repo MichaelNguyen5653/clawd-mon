@@ -39,11 +39,12 @@ claude plugin update clawd-mon@clawd-mon
 
 ## Sync between 2 machines
 
-Only on request. Nothing is sent until you run `/clawd-mon sync`.
+Only on request, from one machine. Nothing is sent until you run `/clawd-mon sync <target>`.
 
 1. On both machines: open a session with clawd-mon, turn on **Remote Control** for it (terminal: `/remote-control`; Desktop: the session's Remote Control switch).
-2. Both: `/clawd-mon sync`. Shows these steps, lists the other machine's sessions, arms sync for 10 min.
-3. Both: `/clawd-mon sync <n|name>` with the other machine's session. Each side merges what arrives and toasts the result.
+2. One machine only: `/clawd-mon sync` lists the other machine's sessions; `/clawd-mon sync <n|name>` offers this save.
+3. The other machine checks the offer, shows what would change and any conflicts (same Pokémon, two versions), and asks its user: **Sync** or **Cancel**.
+4. Sync: it merges and sends its box back; the first machine merges that on its own. Both boxes end the same. Cancel: nothing changes on either side.
 
 | What | Rule |
 |---|---|
@@ -54,7 +55,7 @@ Only on request. Nothing is sent until you run `/clawd-mon sync`.
 | Lifetime, milestone, daily XP | Higher value |
 | Pending XP | Stays on the machine that earned it |
 
-The sync message never reaches the model. Unarmed sessions ignore it (toast).
+The sync message never reaches the model. An answer nobody is waiting for (more than 10 min later) is ignored, with a toast.
 
 ## Rules
 
