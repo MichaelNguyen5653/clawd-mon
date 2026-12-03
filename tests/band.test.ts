@@ -31,7 +31,7 @@ const COMMAND = {
 const BOUNDS = { '1': [28, 30, 35, 33], egg: [34, 34, 28, 30] }
 const MESSAGES = [{ role: 'user' as const, text: 'hello', toolUses: [] }]
 
-type Counters = { compacts: number; compacted?: boolean; percent?: number; compactWindow?: number; compactGate?: Promise<void>; onCompactCommand?: () => void; spriteReads: string[]; toasts: string[]; saveReads: number; onSaveRead?: (n: number) => void; store: Map<string, unknown>; agents?: Array<{ id: string; name?: string; description: string; type: string; status: 'pending' | 'running' | 'waiting' | 'idle' | 'completed' | 'failed' | 'killed' }>; toolGate?: Promise<void>; toolResult?: (e: { tool: string }) => unknown }
+type Counters = { compacts: number; percent?: number; compactWindow?: number; readFile?: (e: { path: string; offset?: number; length?: number }) => string | undefined; spriteReads: string[]; toasts: string[]; saveReads: number; onSaveRead?: (n: number) => void; store: Map<string, unknown>; agents?: Array<{ id: string; name?: string; description: string; type: string; status: 'pending' | 'running' | 'waiting' | 'idle' | 'completed' | 'failed' | 'killed' }>; toolGate?: Promise<void>; toolResult?: (e: { tool: string }) => unknown }
 
 /** The engine beneath the plugin: fixed usage, the data files, a sprite, a compact that works. */
 function world(on: On, percent = 62, options: { noSprites?: boolean; noLists?: boolean } = {}): Counters {
@@ -102,6 +102,8 @@ function world(on: On, percent = 62, options: { noSprites?: boolean; noLists?: b
   })
   on('config.list', () => ({ value: [] }))
   on('fs.read', (_$, e) => {
+    const served = seen.readFile?.(e)
+    if (served !== undefined) return { value: served }
     if (e.path.endsWith('pokedex.json')) return { value: JSON.stringify(SPECIES) }
     if (e.path.endsWith('growth.json')) return { value: JSON.stringify(GROWTH) }
     if (e.path.endsWith('sprite-bounds.json')) return { value: JSON.stringify(BOUNDS) }
@@ -614,77 +616,138 @@ describe('hooks', () => {
   })
 
   /**
-   * The engine's /compact. On a managed machine sec-default carries session.compact past clawd-mon, so by
-   * default the compact runs where no hook sees it; a test that wants the hook to see it sets `compactGate`
-   * and runs `$.session.compact` itself while the command is in flight.
+   * The main transcript, as a JSONL file the engine appends to. On a managed machine sec-default sends
+   * session.compact on past clawd-mon, so a compact (auto or /compact) shows only as a compact_boundary row.
    */
-  function compactCommand(on: On, seen: Counters, refused = false): void {
-    on('command.run', { command: 'compact' }, async () => {
-      seen.onCompactCommand?.()
-      await seen.compactGate
-      if (refused) return { text: 'Not enough messages to compact.' }
-      seen.compacted = true
-      return { text: 'Compacted' }
+  function transcript(on: On, seen: Counters, initial = '{"type":"user","message":{"role":"user","content":"héllo ✓"}}\n') {
+    const PATH = 'C:/t/session.jsonl'
+    const file = { text: initial }
+    const bytes = (s: string) => new TextEncoder().encode(s)
+    const isPath = (p: string) => p.replace(/\\/g, '/') === PATH // fs hooks get native separators
+    on('session.info', () => ({ value: { transcriptPath: PATH } as never }))
+    on('fs.stat', (_$, e) => {
+      if (!isPath(e.path)) throw new Error(`unexpected stat ${e.path}`)
+      return { value: { kind: 'file', size: bytes(file.text).length, mtimeMs: 0, isLink: false } }
     })
+    seen.readFile = e => {
+      if (!isPath(e.path)) return undefined
+      const all = bytes(file.text)
+      const from = e.offset ?? 0
+      return new TextDecoder().decode(all.slice(from, e.length === undefined ? undefined : from + e.length))
+    }
+    let n = 0
+    return {
+      /** Appends a compact_boundary row as Claude Code writes it, plus the summary row after it. */
+      compact(trigger: 'auto' | 'manual', preTokens: number) {
+        n += 1
+        const meta = { trigger, preTokens, postTokens: 9000, precomputed: trigger === 'auto' }
+        file.text +=
+          JSON.stringify({ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted', compactMetadata: meta, uuid: `b${n}`, timestamp: '2026-12-03T00:00:00.000Z' }) +
+          '\n' +
+          JSON.stringify({ type: 'user', message: { role: 'user', content: 'This session is being continued… ✓' } }) +
+          '\n'
+      },
+      append(row: string) {
+        file.text += row
+      },
+    }
   }
 
   const TURN = { answer: '', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as const
 
-  test('a /compact whose session.compact never reached the hook applies the bank at the next, smaller reading', async ($, on) => {
+  test('an auto-compact the hook never saw applies half the bank from the transcript, once', async ($, on) => {
     const seen = world(on, 70)
-    compactCommand(on, seen)
-    seen.store.set('save', mon(25, 0, { pending: 400 }))
+    const t = transcript(on, seen)
+    seen.store.set('save', mon(25, 0, { pending: 400, streaks: { coolDays: 0, coolDay: null, coolBroken: false, strike: 5 } }))
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'compact', args: '', ...COMMAND })
-    expect((seen.store.get('save') as Save).pending).toBe(400)
-    // The same reading again is not news; the next response's smaller one is.
+    await settle()
+    t.compact('auto', 140_000) // 70% of the 200K window
     await $.turn.complete(TURN)
-    expect(A(seen.store.get('save') as Save).xp).toBe(0)
-    seen.percent = 10
+    let saved = seen.store.get('save') as Save
+    expect(saved.pending).toBe(0)
+    expect(A(saved).xp).toBe(200)
+    expect(A(saved).compacts).toBe(1)
+    expect(saved.lifetime.compacts).toBe(1)
+    expect(saved.streaks.strike).toBe(0) // an auto-compact breaks the Zapdos run
     await $.turn.complete(TURN)
-    expect(seen.store.has('compactAwaited')).toBe(false)
-    seen.percent = 5
+    saved = seen.store.get('save') as Save
+    expect(A(saved).xp).toBe(200)
+    expect(saved.lifetime.compacts).toBe(1)
+  })
+
+  test('a /compact the hook never saw applies the whole bank from the transcript, once', async ($, on) => {
+    const seen = world(on, 70)
+    const t = transcript(on, seen)
+    seen.store.set('save', mon(25, 0, { pending: 400, streaks: { coolDays: 0, coolDay: null, coolBroken: false, strike: 5 } }))
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+    await settle()
+    t.compact('manual', 140_000)
+    await $.turn.complete(TURN)
     await $.turn.complete(TURN)
     const saved = seen.store.get('save') as Save
     expect(saved.pending).toBe(0)
     expect(A(saved).xp).toBe(400)
-    expect(saved.lifetime.compacts).toBe(1) // the percent before the compact (70%) still counts
-  })
-
-  test('a /compact the session.compact hook saw applies once', async ($, on) => {
-    const seen = world(on, 70)
-    compactCommand(on, seen)
-    seen.store.set('save', mon(25, 0, { pending: 400 }))
-    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
-    let release = () => {}
-    seen.compactGate = new Promise(r => (release = r))
-    const entered = new Promise<void>(r => (seen.onCompactCommand = r))
-    const ran = $.command.run({ command: 'compact', args: '', ...COMMAND })
-    await entered
-    await $.session.compact({ trigger: 'manual', messages: MESSAGES })
-    release()
-    await ran
-    seen.percent = 10
-    await $.turn.complete(TURN)
-    const saved = seen.store.get('save') as Save
-    expect(A(saved).xp).toBe(400)
     expect(saved.lifetime.compacts).toBe(1)
+    expect(saved.streaks.strike).toBe(6)
   })
 
-  test('a refused /compact applies nothing', async ($, on) => {
+  test('compacts already in the transcript when the session starts are history', async ($, on) => {
     const seen = world(on, 70)
-    compactCommand(on, seen, true)
+    const t = transcript(on, seen)
+    t.compact('auto', 140_000)
     seen.store.set('save', mon(25, 0, { pending: 400 }))
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'compact', args: '', ...COMMAND })
-    expect((seen.store.get('save') as Save).pending).toBe(400)
-    seen.percent = 75
+    await settle()
     await $.turn.complete(TURN)
     const saved = seen.store.get('save') as Save
     expect(A(saved).xp).toBe(0)
     expect(saved.lifetime.compacts).toBe(0)
+  })
+
+  test('a compact the session.compact hook saw is not applied again from the transcript', async ($, on) => {
+    const seen = world(on, 70)
+    const t = transcript(on, seen)
+    seen.store.set('save', mon(25, 0, { pending: 400 }))
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+    await settle()
+    await $.session.compact({ trigger: 'auto', messages: MESSAGES })
+    t.compact('auto', 140_000)
+    await $.turn.complete(TURN)
+    let saved = seen.store.get('save') as Save
+    expect(A(saved).xp).toBe(200)
+    expect(saved.lifetime.compacts).toBe(1)
+    // The next compact the hook does not see still counts.
+    seen.store.set('save', { ...saved, pending: 100 })
+    t.compact('manual', 140_000)
+    await $.turn.complete(TURN)
+    saved = seen.store.get('save') as Save
+    expect(A(saved).xp).toBe(300)
+    expect(saved.lifetime.compacts).toBe(2)
+  })
+
+  test('a boundary row still being written is read whole at the next turn', async ($, on) => {
+    const seen = world(on, 70)
+    const t = transcript(on, seen)
+    seen.store.set('save', mon(25, 0, { pending: 400 }))
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+    await settle()
+    const row = JSON.stringify({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'auto', preTokens: 140_000 }, uuid: 'bx' })
+    t.append(row.slice(0, 40))
+    await $.turn.complete(TURN)
+    expect(A(seen.store.get('save') as Save).xp).toBe(0)
+    t.append(row.slice(40) + '\n')
+    await $.turn.complete(TURN)
+    expect(A(seen.store.get('save') as Save).xp).toBe(200)
+  })
+
+  test('the old /compact reading left in the store is cleared at session.start', async ($, on) => {
+    const seen = world(on, 70)
+    seen.store.set('compactAwaited', { tokens: 1, percent: 1 })
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+    await settle()
     expect(seen.store.has('compactAwaited')).toBe(false)
   })
+
 
   test('a precompute applies nothing', async ($, on) => {
     const seen = world(on, 70)
