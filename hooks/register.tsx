@@ -7,9 +7,9 @@
 //   session.start     load the save from $.store, register /clawd-mon
 //   session.measure   keep the context reading fresh for the band
 //   turn.complete     bank the turn's tokens, decay pending in a crowded context
-//   session.compact   apply pending for compacts someone else started (manual, auto)
+//   session.compact   apply pending for compacts that reach this tier (manual, auto, plugin)
 //   command.run       /clawd-mon [show|hide|status|choose|branch|reset|reset-all]
-//   command.run       /compact: apply pending when sec-default carried session.compact past us
+//   turn.complete     apply pending for compacts sec-default carried past us, read from the transcript
 //   ui.render         the AbovePrompt band (Svg sprite on desktop, Image in the terminal)
 //
 // One save lives in $.store under "save" and is re-read before every change, so every
@@ -93,7 +93,10 @@ const ACTIONS_WIDTH = 72
 const COMMAND = 'clawd-mon'
 const SAVE_KEY = 'save'
 const HIDDEN_KEY = 'isHidden'
-const COMPACT_KEY = 'compactAwaited'
+/** Older versions kept a /compact reading here; deleted at start. */
+const LEGACY_COMPACT_KEY = 'compactAwaited'
+/** The most of the transcript one scan reads: $.fs.read's limit. */
+const SCAN_MAX_BYTES = 4 * 1024 * 1024
 const SPRITE_PX = 80
 
 // ---------- engine reads ----------
@@ -175,8 +178,10 @@ async function today($: EngineInterface): Promise<string> {
 
 let cfg: Config = DEFAULT_CONFIG
 let reducedMotion = false
-/** Set when our session.compact link saw a compact, so the /compact command applies nothing more. */
-let compactHooked = false
+/** Compacts the session.compact hook applied since the last transcript scan: the scan skips that many boundaries. */
+let hookedCompacts = 0
+/** Where the transcript scan reads on from: the main transcript and the byte offset already read. */
+let scan: { path: string; offset: number } | null = null
 let chain: Promise<unknown> = Promise.resolve()
 
 /** Saves change one at a time: each re-reads the store, so sessions share one companion. */
@@ -360,21 +365,88 @@ function applyFinishedCompact(
   })
 }
 
-/**
- * A /compact whose session.compact went past this tier: the first reading that differs from the one
- * kept at the command settles it. A smaller one means the compact ran; a larger one, that it was refused.
- */
-async function settleCompact($: EngineInterface): Promise<void> {
-  const kept = (await $.store.get(COMPACT_KEY)) as { tokens?: unknown; percent?: unknown } | undefined
-  if (typeof kept?.tokens !== 'number') return
-  const { context } = await $.session.usage()
-  if (context.tokens === undefined || context.tokens === kept.tokens) return
-  await $.store.delete(COMPACT_KEY)
-  const percent = typeof kept.percent === 'number' ? kept.percent : undefined
-  if (context.tokens < kept.tokens) {
-    await applyFinishedCompact($, 'manual', percent)
-    await quietly(readWindow($))
+/** UTF-8 length of whole characters: the bytes the transcript file spends on `text`. */
+function utf8Bytes(text: string): number {
+  let n = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      n += 4
+      i++
+    } else n += 3
   }
+  return n
+}
+
+/**
+ * Starts (or restarts) the transcript scan at the file's current end, so compacts already in it are
+ * history. Called at session.start and whenever the main transcript changes (/clear, resume, branch).
+ */
+async function anchorScan($: EngineInterface): Promise<{ path: string; offset: number } | null> {
+  const { transcriptPath } = await $.session.info()
+  if (!transcriptPath) return (scan = null)
+  const { size } = await $.fs.stat(transcriptPath)
+  return (scan = { path: transcriptPath, offset: size })
+}
+
+/**
+ * Applies pending for every compaction the main transcript recorded since the last scan.
+ *
+ * On a managed machine Claude Code's sec-default mod sends session.compact on past this tier, so the
+ * hook below never sees an auto-compact (or a /compact). Each compaction still writes one
+ * `compact_boundary` row with its `trigger` and `preTokens`, so the scan reads the new rows and applies
+ * each once. A boundary the session.compact hook already applied is skipped (hookedCompacts).
+ */
+async function scanCompacts($: EngineInterface): Promise<void> {
+  const { transcriptPath } = await $.session.info()
+  if (!transcriptPath) return
+  if (scan === null || scan.path !== transcriptPath) {
+    await anchorScan($)
+    hookedCompacts = 0
+    return
+  }
+  const { size } = await $.fs.stat(transcriptPath)
+  if (size < scan.offset) scan.offset = size // rewritten shorter: read on from its end
+  if (size === scan.offset) {
+    hookedCompacts = 0
+    return
+  }
+  const start = Math.max(scan.offset, size - SCAN_MAX_BYTES)
+  const text = await $.fs.read(transcriptPath, { offset: start, length: size - start })
+  const end = text.lastIndexOf('\n')
+  if (end < 0) return // no whole line yet
+  // Count whole characters only: from an aligned start, the lines read; after a skip ahead, the unfinished tail.
+  scan.offset = start === scan.offset ? start + utf8Bytes(text.slice(0, end + 1)) : size - utf8Bytes(text.slice(end + 1))
+
+  let window: number | undefined
+  let applied = false
+  for (const line of text.slice(0, end).split('\n')) {
+    if (!line.includes('"compact_boundary"')) continue
+    let row: { type?: unknown; subtype?: unknown; compactMetadata?: { trigger?: unknown; preTokens?: unknown } }
+    try {
+      row = JSON.parse(line)
+    } catch {
+      continue // cut at the front of the read
+    }
+    if (row.type !== 'system' || row.subtype !== 'compact_boundary') continue
+    if (hookedCompacts > 0) {
+      hookedCompacts -= 1
+      continue
+    }
+    const meta = row.compactMetadata ?? {}
+    const trigger: CompactTrigger = meta.trigger === 'auto' ? 'auto' : meta.trigger === 'plugin' ? 'plugin' : 'manual'
+    window ??= await $.session.usage().then(u => u.context.window, () => undefined)
+    const percent =
+      typeof meta.preTokens === 'number' && window
+        ? reading({ tokens: meta.preTokens, window }).percent
+        : await currentPercent($)
+    await applyFinishedCompact($, trigger, percent)
+    applied = true
+  }
+  hookedCompacts = 0
+  if (applied) await quietly(readWindow($))
 }
 
 let starting: Promise<void> = Promise.resolve()
@@ -522,6 +594,7 @@ async function startInBackground($: EngineInterface): Promise<void> {
       if ((await $.store.get(HIDDEN_KEY)) === true) await update($, hiddenAtom, () => true)
     })(),
   )
+  await quietly($.store.delete(LEGACY_COMPACT_KEY))
   await quietly(readWindow($))
   await quietly(refreshUsage($))
   await quietly(seedTools($))
@@ -534,6 +607,8 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    // Compacts already in the transcript are history; only later ones are applied (two quick reads).
+    await quietly(anchorScan($))
 
     await quietly(
       $.command.register({
@@ -613,7 +688,7 @@ export const register: Register = (on, options) => {
     )
     await quietly(refreshTools($))
     await quietly(refreshAgents($))
-    if (e.agentId === undefined) await quietly(settleCompact($))
+    if (e.agentId === undefined) await quietly(scanCompacts($))
     await quietly(
       loadDex($).then(async dex => {
         const events = await mutate($, dex, async loaded => {
@@ -654,28 +729,18 @@ export const register: Register = (on, options) => {
   })
 
   // The bank is applied here for every compact (/compact, auto, another plugin's) that reaches this tier.
+  // Claude Code's sec-default plugin carries session.compact (and every classic.* event) past this tier
+  // on managed machines; those compacts are applied from the transcript at the next turn.complete
+  // (scanCompacts), which skips the ones counted here.
   on('session.compact', async ($, e, next) => {
     if (e.agentId !== undefined || e.trigger === 'precompute') return next(e)
     const percent = await currentPercent($)
-    compactHooked = true
     const result = await next(e)
     if ('skip' in result) return result
     await quietly(applyFinishedCompact($, e.trigger, percent))
+    hookedCompacts += 1
     await quietly(readWindow($))
     return result
-  })
-
-  // Claude Code's sec-default plugin carries session.compact (and every classic.* event) past this tier
-  // on managed machines; a typed /compact still reaches command.run, which returns before the compact lands.
-  // Its reading is kept in the store: the main loop's next turn.complete settles it (see settleCompact).
-  on('command.run', { command: 'compact' }, async ($, e, next) => {
-    const context = await $.session.usage().then(u => u.context, () => undefined)
-    compactHooked = false
-    const out = await next(e)
-    if (!compactHooked && context?.tokens !== undefined) {
-      await quietly($.store.set(COMPACT_KEY, { tokens: context.tokens, percent: reading(context).percent }))
-    }
-    return out
   })
 
   // /autocompact changes the window every percent is measured against.
