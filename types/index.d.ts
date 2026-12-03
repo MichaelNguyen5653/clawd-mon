@@ -15,8 +15,10 @@ export type ClawdMonLifetime = {
 
 /** One Pokémon or egg in the box. */
 export type ClawdMonEntry = {
-  /** Short uid, unique in the box. */
+  /** Short local id (`a1`, `a2`...), unique in the box; differs between machines. */
   id: string
+  /** Random id made with the entry, the same on every machine it syncs to. */
+  uid: string
   phase: 'egg' | 'mon'
   /** Egg: the species inside, rolled when the egg was made. */
   target: number | null
@@ -72,15 +74,17 @@ export type ClawdMonSave = {
   growth: number[]
   /** Context tokens at the last observation. */
   lastContext: number | null
+  /** uids of released entries, so a sync never brings them back. */
+  released: string[]
 }
 
 /** Context window fill, as the status line reads it. */
 export type ClawdMonUsage = {
   /** Input tokens of the last response; absent before the first response. */
   tokens?: number
-  /** The model's context window, in tokens. */
+  /** The auto-compact window, in tokens (the model's window until it is read). */
   window: number
-  /** tokens / window, 0-100; absent before the first response. */
+  /** tokens / window, whole percent (past 100 when over); absent before the first response. */
   percent?: number
 }
 

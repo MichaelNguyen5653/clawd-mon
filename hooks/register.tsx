@@ -17,15 +17,26 @@
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
+import type { ClawdMonUsage } from '../types'
 
 import {
   applyCompact,
   bankTokens,
   configFrom,
+  contextPercent,
   DEFAULT_CONFIG,
   decayPending,
+  decodeSync,
   dexView,
+  encodeSync,
   execute,
+  isSyncMessage,
+  mergeSaves,
+  remoteSessions,
+  syncQuestion,
+  syncSender,
+  type RemoteSession,
+  type SyncMessage,
   observeContext,
   observeTurn,
   overview,
@@ -78,7 +89,6 @@ const tabAtom = atom({ plugin: 'clawd-mon', key: 'tab' } as const, 'actions')
 const activityAtom = atom({ plugin: 'clawd-mon', key: 'activity' } as const, { doing: {}, busy: false, task: null, tasks: {} })
 /** The Actions tab clips each row to this many characters so it never wraps. */
 const ACTIONS_WIDTH = 72
-const AGENT_TICK_MS = 4000
 
 const COMMAND = 'clawd-mon'
 const SAVE_KEY = 'save'
@@ -206,10 +216,26 @@ function mutate<T>(
   })
 }
 
+/** The auto-compact window in tokens (/context's `rawMaxTokens`); 0 until read, then the model's window stands in. */
+let compactWindow = 0
+
+/** Reads the auto-compact window: at start, after a compact and after /autocompact, never per turn. */
+async function readWindow($: EngineInterface): Promise<void> {
+  const { context } = await $.session.usage({ breakdown: 'summary' })
+  const w = context.breakdown?.rawMaxTokens
+  compactWindow = typeof w === 'number' && w > 0 ? w : 0
+}
+
+/** A context reading measured against the auto-compact window instead of the model's. */
+function reading(context: { tokens?: number; window: number }): ClawdMonUsage {
+  const window = compactWindow > 0 ? compactWindow : context.window
+  return { tokens: context.tokens, window, percent: contextPercent(context.tokens, window) }
+}
+
 async function currentPercent($: EngineInterface): Promise<number | undefined> {
   try {
     const { context } = await $.session.usage()
-    return context.percent
+    return reading(context).percent
   } catch {
     return (await read($, usageAtom))?.percent
   }
@@ -316,11 +342,7 @@ async function seedTools($: EngineInterface): Promise<void> {
 
 async function refreshUsage($: EngineInterface): Promise<void> {
   const { context } = await $.session.usage()
-  await update($, usageAtom, () => ({
-    tokens: context.tokens,
-    window: context.window,
-    percent: context.percent,
-  }))
+  await update($, usageAtom, () => reading(context))
 }
 
 /** Applies the bank for a compact that finished, and announces what it did. */
@@ -349,7 +371,162 @@ async function settleCompact($: EngineInterface): Promise<void> {
   if (context.tokens === undefined || context.tokens === kept.tokens) return
   await $.store.delete(COMPACT_KEY)
   const percent = typeof kept.percent === 'number' ? kept.percent : undefined
-  if (context.tokens < kept.tokens) await applyFinishedCompact($, 'manual', percent)
+  if (context.tokens < kept.tokens) {
+    await applyFinishedCompact($, 'manual', percent)
+    await quietly(readWindow($))
+  }
+}
+
+let starting: Promise<void> = Promise.resolve()
+
+/** How long a sync started here waits for the other machine's answer. */
+const SYNC_WAIT_MS = 10 * 60_000
+/** The last session list /clawd-mon sync showed, so /clawd-mon sync <n> can pick from it. */
+let syncTargets: RemoteSession[] = []
+/** A sync started here, waiting for the other machine's reply. */
+let syncWait: { to: string; until: number } | null = null
+/** An offer from another machine is waiting for this user's answer: one at a time. */
+let offerOpen = false
+
+/** Sends a sync message; a refused or failed send reads as not delivered, with why. */
+async function sendSync($: EngineInterface, to: string, msg: SyncMessage): Promise<{ isDelivered: boolean; reason?: string }> {
+  return $.session.send({ to, text: encodeSync(msg) }).catch((err: unknown) => ({ isDelivered: false, reason: String(err) }))
+}
+
+/**
+ * /clawd-mon sync, run on one machine only. With no target, lists the other machines' Remote
+ * Control sessions; with one (a list number or a name), offers this save there and waits 10
+ * minutes for the other user's answer.
+ */
+async function runSync($: EngineInterface, steps: string, to: string | null): Promise<string> {
+  if (to === null) {
+    try {
+      // Core sets `text`; a hook that answered the call itself may leave only `result`.
+      const r = (await $.tool.call({ tool: 'ListAgents' })) as { text?: string; result?: unknown }
+      const fromResult = typeof r.result === 'string' ? r.result : (r.result as { text?: unknown } | undefined)?.text
+      syncTargets = remoteSessions(r.text ?? (typeof fromResult === 'string' ? fromResult : ''))
+    } catch {
+      syncTargets = []
+    }
+    const list = syncTargets.length
+      ? syncTargets.map((t, i) => `${i + 1}. ${t.name}`).join('\n')
+      : 'No other Remote Control session found. Turn Remote Control on in both sessions, then run /clawd-mon sync again.'
+    return `${steps}\n\nOther machines' sessions:\n${list}`
+  }
+
+  const n = /^#?\d+$/.test(to) ? Number(to.replace('#', '')) : NaN
+  const address = Number.isNaN(n) ? to : syncTargets[n - 1]?.address
+  if (address === undefined) return `No session ${to} in the list. Run /clawd-mon sync to list them.`
+  const dex = await loadDex($)
+  const sent = await sendSync($, address, { kind: 'offer', save: await loadSave($, dex) })
+  if (!sent.isDelivered) return `Not sent to ${address}: ${sent.reason}`
+  syncWait = { to: address, until: (await $.clock.now()) + SYNC_WAIT_MS }
+  return `Sync offered to ${address}. Its user sees what would change and confirms there; this box merges when the answer comes back (up to 10 minutes).`
+}
+
+/** An offer from another machine: check it, show the user what changes, apply only on Sync, answer back. */
+async function answerOffer($: EngineInterface, dex: Dex, remote: Save, sender: { address: string; name: string } | null): Promise<void> {
+  const who = sender?.name ?? 'another machine'
+  const decline = async (reason: string) => {
+    if (sender) await sendSync($, sender.address, { kind: 'declined', reason })
+  }
+  if (offerOpen) {
+    $.ui.toast(`Clawd-mon sync from ${who} refused: another sync is waiting for an answer.`)
+    await decline('another sync is waiting for an answer there')
+    return
+  }
+  offerOpen = true
+  try {
+    const preview = mergeSaves(await loadSave($, dex), remote, dex).summary
+    let answer = 'Cancel'
+    try {
+      answer = await $.ui.ask(syncQuestion(who, preview), { options: ['Sync', 'Cancel'], header: 'Clawd-mon' })
+    } catch {
+      // Dismissed, or nobody to ask: nothing changes.
+    }
+    if (answer !== 'Sync') {
+      $.ui.toast(`Clawd-mon sync from ${who} cancelled. Nothing changed.`)
+      await decline('cancelled by the user there')
+      return
+    }
+    let before: Save | null = null
+    const summary = await mutate($, dex, save => {
+      before = save
+      const r = mergeSaves(save, remote, dex)
+      return { save: ensureTarget(r.save, dex), value: r.summary }
+    })
+    $.ui.toast(`Clawd-mon synced from ${who}: ${summary.added} new, ${summary.replaced} took ${who}'s higher level, ${summary.kept} kept.`)
+    const reply = sender && before ? await sendSync($, sender.address, { kind: 'reply', save: before }) : null
+    if (!reply?.isDelivered) $.ui.toast(`Clawd-mon could not send this box back to ${who}; run /clawd-mon sync from here to finish.`)
+  } finally {
+    offerOpen = false
+  }
+}
+
+/** Any sync message that arrived: an offer to answer, or the answer to a sync started here. */
+async function handleSync($: EngineInterface, text: string): Promise<void> {
+  const dex = await loadDex($)
+  const msg = decodeSync(text, dex)
+  const sender = syncSender(text)
+  const who = sender?.name ?? 'another machine'
+  if ('error' in msg) {
+    $.ui.toast(`Clawd-mon sync from ${who} refused: ${msg.error}.`)
+    if (sender) await sendSync($, sender.address, { kind: 'declined', reason: msg.error })
+    return
+  }
+  if (msg.kind === 'offer') return answerOffer($, dex, msg.save, sender)
+
+  const waiting = syncWait !== null && syncWait.until >= (await $.clock.now())
+  if (!waiting) {
+    $.ui.toast(`Clawd-mon sync answer from ${who} ignored: no sync is waiting here. Run /clawd-mon sync again.`)
+    return
+  }
+  syncWait = null
+  if (msg.kind === 'declined') {
+    $.ui.toast(`${who} declined the clawd-mon sync${msg.reason ? `: ${msg.reason}` : ''}. Nothing changed.`)
+    return
+  }
+  const remote = msg.save
+  const summary = await mutate($, dex, save => {
+    const r = mergeSaves(save, remote, dex)
+    return { save: ensureTarget(r.save, dex), value: r.summary }
+  })
+  $.ui.toast(`Clawd-mon synced with ${who}: ${summary.added} new, ${summary.replaced} took ${who}'s higher level, ${summary.kept} kept.`)
+}
+
+/** Session-start work that must not hold up the first prompt: one save read, then the readings. */
+async function startInBackground($: EngineInterface): Promise<void> {
+  reducedMotion = await prefersReducedMotion($)
+
+  await quietly(
+    (async () => {
+      const dex = await loadDex($)
+      // Eggs without a species get a hidden one now, and every session then shares it.
+      const raw = await $.store.get(SAVE_KEY)
+      const stored = sanitizeSave(raw, dex)
+      const rawEarned =
+        typeof raw === 'object' && raw !== null && Array.isArray((raw as { legendsEarned?: unknown }).legendsEarned)
+          ? (raw as { legendsEarned: unknown[] }).legendsEarned.length
+          : -1
+      // Entries from before sync get their uid now, stored once, so every later read agrees on it.
+      const missingUid =
+        typeof raw === 'object' && raw !== null && Array.isArray((raw as { box?: unknown }).box)
+          ? (raw as { box: unknown[] }).box.some(e => typeof (e as { uid?: unknown } | null)?.uid !== 'string')
+          : true
+      if (ensureTarget(stored, dex) !== stored || stored.legendsEarned.length !== rawEarned || missingUid) {
+        await mutate($, dex, fresh => ({ save: fresh, value: null }))
+      } else {
+        await update($, saveAtom, () => stored)
+      }
+      await update($, hiddenAtom, () => false)
+      if ((await $.store.get(HIDDEN_KEY)) === true) await update($, hiddenAtom, () => true)
+    })(),
+  )
+  await quietly(readWindow($))
+  await quietly(refreshUsage($))
+  await quietly(seedTools($))
+  await quietly(refreshTools($))
+  await quietly(refreshAgents($))
 }
 
 export const register: Register = (on, options) => {
@@ -366,41 +543,16 @@ export const register: Register = (on, options) => {
         immediate: true,
       }),
     )
-    reducedMotion = await prefersReducedMotion($)
-
-    await quietly(
-      (async () => {
-        const dex = await loadDex($)
-        // Eggs without a species get a hidden one now, and every session then shares it.
-        const stored = sanitizeSave(await $.store.get(SAVE_KEY), dex)
-        const rawSave = await $.store.get(SAVE_KEY)
-        const rawEarned =
-          typeof rawSave === 'object' && rawSave !== null && Array.isArray((rawSave as { legendsEarned?: unknown }).legendsEarned)
-            ? (rawSave as { legendsEarned: unknown[] }).legendsEarned.length
-            : -1
-        if (ensureTarget(stored, dex) !== stored || stored.legendsEarned.length !== rawEarned) {
-          await mutate($, dex, fresh => ({ save: fresh, value: null }))
-        }
-        const save = await loadSave($, dex)
-        await update($, saveAtom, () => save)
-        await update($, hiddenAtom, () => false)
-        if ((await $.store.get(HIDDEN_KEY)) === true) await update($, hiddenAtom, () => true)
-      })(),
-    )
-    await quietly(refreshUsage($))
-    await quietly(seedTools($))
-    await quietly(refreshTools($))
-    await quietly(refreshAgents($))
-    $.clock.every(AGENT_TICK_MS, () => {
-      void refreshAgents($).catch(() => undefined)
-    })
+    // The rest runs after the session is up; until the save lands the band reads the store itself.
+    // One run at a time, so a reload's start sees what the previous one stored (the seeded flag).
+    starting = starting.then(() => startInBackground($)).catch(() => undefined)
 
     return started
   })
 
   on('session.measure', async ($, e, next) => {
     const c = e.context
-    await quietly(update($, usageAtom, () => ({ tokens: c.tokens, window: c.window, percent: c.percent })))
+    await quietly(update($, usageAtom, () => reading(c)))
     await quietly(refreshSave($))
     return next(e)
   })
@@ -473,8 +625,9 @@ export const register: Register = (on, options) => {
           try {
             const { context } = await $.session.usage()
             ctxTokens = context.tokens
-            percent = context.percent
-            await update($, usageAtom, () => ({ tokens: context.tokens, window: context.window, percent }))
+            const r = reading(context)
+            percent = r.percent
+            await update($, usageAtom, () => r)
           } catch {
             // No reading this turn: bank what we know, skip decay and projection.
           }
@@ -508,6 +661,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     if ('skip' in result) return result
     await quietly(applyFinishedCompact($, e.trigger, percent))
+    await quietly(readWindow($))
     return result
   })
 
@@ -519,8 +673,15 @@ export const register: Register = (on, options) => {
     compactHooked = false
     const out = await next(e)
     if (!compactHooked && context?.tokens !== undefined) {
-      await quietly($.store.set(COMPACT_KEY, { tokens: context.tokens, percent: context.percent }))
+      await quietly($.store.set(COMPACT_KEY, { tokens: context.tokens, percent: reading(context).percent }))
     }
+    return out
+  })
+
+  // /autocompact changes the window every percent is measured against.
+  on('command.run', { command: 'autocompact' }, async ($, e, next) => {
+    const out = await next(e)
+    await quietly(readWindow($).then(() => refreshUsage($)))
     return out
   })
 
@@ -552,8 +713,16 @@ export const register: Register = (on, options) => {
       await $.store.delete(HIDDEN_KEY)
       await update($, hiddenAtom, () => false)
     }
+    if (result.sync) return { text: await runSync($, result.text, result.sync.to) }
     await quietly(refreshUsage($))
     return { text: result.text }
+  })
+
+  // Sync messages from the user's other machine: taken before the model sees them, handled in the background.
+  on('session.receive', async ($, e, next) => {
+    if (!isSyncMessage(e.text)) return next(e)
+    void handleSync($, e.text).catch(() => undefined)
+    return { consumed: 'clawd-mon sync' }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

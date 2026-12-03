@@ -37,6 +37,26 @@ claude plugin marketplace update clawd-mon
 claude plugin update clawd-mon@clawd-mon
 ```
 
+## Sync between 2 machines
+
+Only on request, from one machine. Nothing is sent until you run `/clawd-mon sync <target>`.
+
+1. On both machines: open a session with clawd-mon, turn on **Remote Control** for it (terminal: `/remote-control`; Desktop: the session's Remote Control switch).
+2. One machine only: `/clawd-mon sync` lists the other machine's sessions; `/clawd-mon sync <n|name>` offers this save.
+3. The other machine checks the offer, shows what would change and any conflicts (same Pokémon, two versions), and asks its user: **Sync** or **Cancel**.
+4. Sync: it merges and sends its box back; the first machine merges that on its own. Both boxes end the same. Cancel: nothing changes on either side.
+
+| What | Rule |
+|---|---|
+| Same Pokémon | Same uid, or same evolution line (hatched). Higher level kept |
+| New | Added to the box |
+| Released | Stays released on both machines |
+| Dex, legends | Joined |
+| Lifetime, milestone, daily XP | Higher value |
+| Pending XP | Stays on the machine that earned it |
+
+The sync message never reaches the model. An answer nobody is waiting for (more than 10 min later) is ignored, with a toast.
+
 ## Rules
 
 | What | Rule |
@@ -44,9 +64,9 @@ claude plugin update clawd-mon@clawd-mon
 | XP source | New tokens per turn (input + output + cache writes; cache reads excluded). `xpRate` XP per 1,000 tokens (default 1). Fallback: positive context growth |
 | Pending | Tokens bank as pending. Not applied until a compact |
 | Apply | Manual `/compact` / plugin: 100%. Auto-compact: 50%, rest forfeited. The band shows `/compact to level up` (amber when recommended) |
-| Decay | Context ≥ `dangerPercent` (80): pending −2% per completed turn |
-| Recommend | Context ≥ `recommendPercent` (60), or avg growth (last 5 turns) projects ≥ 80% within 3 turns |
-| Qualifying compact | Context ≥ 40% when it ran. Counts toward gates. Lower: XP still applies |
+| Decay | Context ≥ `dangerPercent` (80) of the auto-compact window: pending −2% per completed turn |
+| Recommend | Context ≥ `recommendPercent` (60) of the auto-compact window, or avg growth (last 5 turns) projects ≥ 80% within 3 turns |
+| Qualifying compact | Context ≥ 40% of the auto-compact window when it ran. Counts toward gates. Lower: XP still applies |
 | Egg | Species fixed when the egg is made: random first-stage non-legendary, hidden until hatch (only a `choose`n starter shows its name). Roll by rarity tier: Starter 5%, Common 55%, Uncommon 30%, Rare 10%. Hatch level H = clamp(round(BST/60), 4, 10) (Caterpie 4, Bulbasaur 5, Mewtwo 10). Egg XP to hatch = 600 × H, on a 1.5 power curve. Two cracks on the way, then hatch; each stage needs a qualifying compact, max one stage per compact. Cracks show as lines on the egg. The band shows egg level and XP, never when the next stage comes. Hatches at Lv H |
 | Rarity | Per evolution line. Starter: ids 1–9 (9). Rare: gift/fossil/special lines, `RARE_ROOTS` (23). Uncommon: other lines whose strongest form has BST ≥ 490 (55). Common: the rest (59). Legendary: goals only (5). Hatched Pokémon show a colored tier banner beside the name; hatch toast names the tier |
 | Level | Species growth table (fast/medium/medium-slow/slow). Applied XP × clamp((320/BST)^0.35, 0.6, 1.1). Lv 1–100 |
@@ -57,6 +77,8 @@ claude plugin update clawd-mon@clawd-mon
 | Pace | Bulbasaur → Venusaur ≈ 30 days at ~1.5M tokens/day, one compact a day alternating manual/auto (23 days all manual) |
 
 Evolution is checked at compact time only. An egg whose XP has reached its hatch level shows `Ready to evolve`: only a counted compact moves it on.
+
+Fair play: ask Claude to reveal an unhatched egg's species, edit the save, or change the egg/XP rules and it warns once that this takes away the fun, then asks to proceed (skill `clawd-mon-fair-play`).
 
 ## Aura
 
@@ -145,8 +167,8 @@ Plugin options (`/config`):
 | Key | Default | |
 |---|---|---|
 | `xpRate` | 1 | XP per 1,000 tokens |
-| `recommendPercent` | 60 | recommend `/compact` at this context % |
-| `dangerPercent` | 80 | decay starts at this context % |
+| `recommendPercent` | 60 | recommend `/compact` at this % of the auto-compact window |
+| `dangerPercent` | 80 | decay starts at this % of the auto-compact window |
 
 ## Dev
 
