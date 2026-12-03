@@ -1433,6 +1433,14 @@ describe('sync between machines', () => {
     expect(uids(mergeSaves(a, b, DEX).save)).toEqual(['e1', 'e2'])
   })
 
+  test('Lv 1 eggs: the same egg on both machines is kept once, two different eggs are both kept', async () => {
+    const same = mergeSaves(withBox([eggEntry({ uid: 'e1' })], 'a1'), withBox([eggEntry({ uid: 'e1' })], 'a1'), DEX)
+    expect(uids(same.save)).toEqual(['e1'])
+    const both = mergeSaves(withBox([eggEntry({ uid: 'e1' })], 'a1'), withBox([eggEntry({ uid: 'e2' })], 'a1'), DEX)
+    expect(uids(both.save)).toEqual(['e1', 'e2'])
+    expect(uids(mergeSaves(both.save, withBox([eggEntry({ uid: 'e2' })], 'a1'), DEX).save)).toEqual(['e1', 'e2'])
+  })
+
   test('a released uid stays gone on both sides', async () => {
     const a = withBox([hatched(1, 8, { uid: 'x' })], 'a1', { released: ['p'] })
     const b = withBox([hatched(1, 8, { uid: 'x' }), hatched(25, 5, { id: 'a2', uid: 'p' })], 'a1')

@@ -78,6 +78,8 @@ The sync message never reaches the model. An answer nobody is waiting for (more 
 
 Evolution is checked at compact time only. An egg whose XP has reached its hatch level shows `Ready to evolve`: only a counted compact moves it on.
 
+Fair play: ask Claude to reveal an unhatched egg's species, edit the save, or change the egg/XP rules and it warns once that this takes away the fun, then asks to proceed (skill `clawd-mon-fair-play`).
+
 ## Aura
 
 Hatched Pokémon glow and sparkle as they level. Drawn inside the sprite's box (no shrink). `✦` marks after the name; `status` shows the tier and the next level. Toast when a compact raises the tier. Reduced motion: still image. Eggs: cracks only.
