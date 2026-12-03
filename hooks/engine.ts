@@ -121,12 +121,22 @@ const HISTORY_DAYS = 14
 const GROWTH_SAMPLES = 5
 const PROJECT_TURNS = 3
 const MAX_LEVEL = 100
+/** Released uids a save remembers, so a sync does not bring them back. */
+const RELEASED_KEPT = 500
 
 // ---------- save and config ----------
 
-export function newEntry(id: string, origin: Entry['origin'], target: number | null = null): Entry {
+/** 12 hex characters: the entry's id across machines. */
+export function makeUid(rng: () => number = Math.random): string {
+  let out = ''
+  for (let i = 0; i < 12; i++) out += Math.floor(rng() * 16).toString(16)
+  return out
+}
+
+export function newEntry(id: string, origin: Entry['origin'], target: number | null = null, uid: string = makeUid()): Entry {
   return {
     id,
+    uid,
     phase: 'egg',
     target,
     speciesId: null,
@@ -155,6 +165,7 @@ export function newSave(): Save {
     daily: {},
     growth: [],
     lastContext: null,
+    released: [],
   }
 }
 
@@ -196,6 +207,7 @@ function readEntry(raw: unknown, dex: Dex, fallbackId: string): Entry | null {
       : 'starter'
   const entry: Entry = {
     id: typeof raw.id === 'string' && /^[\w-]{1,12}$/.test(raw.id) ? raw.id : fallbackId,
+    uid: typeof raw.uid === 'string' && /^[\w-]{1,32}$/.test(raw.uid) ? raw.uid : makeUid(),
     phase: raw.phase === 'mon' ? 'mon' : 'egg',
     target: id(raw.target),
     speciesId: id(raw.speciesId),
@@ -233,10 +245,13 @@ export function sanitizeSave(raw: unknown, dex: Dex): Save {
   let box: Entry[] = []
   if (Array.isArray(raw.box)) {
     const seen = new Set<string>()
+    const seenUid = new Set<string>()
     raw.box.forEach((r, i) => {
       const e = readEntry(r, dex, `a${i + 1}`)
       if (e && !seen.has(e.id)) {
         seen.add(e.id)
+        if (seenUid.has(e.uid)) e.uid = makeUid()
+        seenUid.add(e.uid)
         box.push(e)
       }
     })
@@ -302,6 +317,9 @@ export function sanitizeSave(raw: unknown, dex: Dex): Save {
       ? raw.growth.filter((n): n is number => typeof n === 'number' && n > 0 && Number.isFinite(n)).slice(-GROWTH_SAMPLES)
       : [],
     lastContext: typeof raw.lastContext === 'number' && Number.isFinite(raw.lastContext) ? raw.lastContext : null,
+    released: Array.isArray(raw.released)
+      ? [...new Set(raw.released.filter((u): u is string => typeof u === 'string' && /^[\w-]{1,32}$/.test(u)))].slice(-RELEASED_KEPT)
+      : [],
   }
   // A save already at a goal (older, or edited) gets its egg now rather than at the next compact.
   return unlockLegends(read, dex).save
@@ -534,6 +552,15 @@ export function bankTokens(save: Save, tokens: number, day: string, cfg: Config)
   }
 }
 
+/**
+ * Context percent against the auto-compact window (whole number), the scale every percent rule
+ * uses. Undefined without a token reading or a window.
+ */
+export function contextPercent(tokens: number | undefined, window: number): number | undefined {
+  if (tokens === undefined || !Number.isFinite(tokens) || !(window > 0)) return undefined
+  return Math.round((tokens / window) * 100)
+}
+
 /** One completed turn at `percent` context: pending loses 2% at or above the danger line. */
 export function decayPending(save: Save, percent: number | undefined, cfg: Config): Save {
   if (percent === undefined || percent < cfg.dangerPercent || save.pending <= 0) return save
@@ -762,6 +789,174 @@ export function applyCompact(
   }
   const legends = unlockLegends(s, dex)
   return { save: legends.save, events: [...events, ...legends.events] }
+}
+
+// ---------- sync between machines ----------
+
+export type MergeSummary = { added: number; replaced: number; kept: number; dropped: number }
+
+/**
+ * Orders two entries for "keep the higher level": a hatched mon over an egg, then level, then XP,
+ * then uid and content, so both machines pick the same one.
+ */
+function compareEntries(a: Entry, b: Entry, dex: Dex): number {
+  const rank = (e: Entry): [number, number, number] => {
+    const sp = speciesOf(e, dex)
+    return sp ? [1, levelOf(e.xp, sp.growthRate, dex.growth), e.xp] : [0, 0, e.xp]
+  }
+  const ra = rank(a)
+  const rb = rank(b)
+  for (let i = 0; i < 3; i++) if (ra[i] !== rb[i]) return ra[i]! - rb[i]!
+  if (a.uid !== b.uid) return a.uid < b.uid ? 1 : -1
+  const ka = JSON.stringify({ ...a, id: '' })
+  const kb = JSON.stringify({ ...b, id: '' })
+  return ka === kb ? 0 : ka < kb ? 1 : -1
+}
+
+/**
+ * Merges another machine's save into this one. Same uid, or (hatched only) same evolution line
+ * paired highest with highest, is the same Pokémon: the higher level is kept. The rest is added.
+ * A uid either side released is dropped. Box contents come out the same whichever side merges.
+ */
+export function mergeSaves(local: Save, remote: Save, dex: Dex): { save: Save; summary: MergeSummary } {
+  const released = [...new Set([...local.released, ...remote.released])].slice(-RELEASED_KEPT)
+  const gone = new Set(released)
+  const mine = local.box.filter(e => !gone.has(e.uid))
+  const theirs = remote.box.filter(e => !gone.has(e.uid))
+
+  const pair = new Map<Entry, Entry>()
+  const used = new Set<Entry>()
+  const theirsByUid = new Map(theirs.map(e => [e.uid, e] as const))
+  for (const m of mine) {
+    const t = theirsByUid.get(m.uid)
+    if (t) {
+      pair.set(m, t)
+      used.add(t)
+    }
+  }
+  const lineOf = (e: Entry): number | null => {
+    const sp = speciesOf(e, dex)
+    return sp ? root(dex, sp).id : null
+  }
+  const lines = new Map<number, { mine: Entry[]; theirs: Entry[] }>()
+  const group = (line: number) => {
+    let g = lines.get(line)
+    if (!g) lines.set(line, (g = { mine: [], theirs: [] }))
+    return g
+  }
+  for (const m of mine) {
+    const line = pair.has(m) ? null : lineOf(m)
+    if (line !== null) group(line).mine.push(m)
+  }
+  for (const t of theirs) {
+    const line = used.has(t) ? null : lineOf(t)
+    if (line !== null) group(line).theirs.push(t)
+  }
+  for (const g of lines.values()) {
+    const desc = (a: Entry, b: Entry) => compareEntries(b, a, dex)
+    g.mine.sort(desc)
+    g.theirs.sort(desc)
+    for (let i = 0; i < Math.min(g.mine.length, g.theirs.length); i++) {
+      pair.set(g.mine[i]!, g.theirs[i]!)
+      used.add(g.theirs[i]!)
+    }
+  }
+
+  let box: Entry[] = []
+  let replaced = 0
+  let kept = 0
+  for (const m of mine) {
+    const t = pair.get(m)
+    if (!t) {
+      box.push(m)
+    } else if (compareEntries(m, t, dex) >= 0) {
+      kept += 1
+      box.push(m)
+    } else {
+      replaced += 1
+      box.push({ ...t, id: m.id })
+    }
+  }
+  let added = 0
+  for (const t of theirs) {
+    if (used.has(t)) continue
+    box.push({ ...t, id: nextId(box) })
+    added += 1
+  }
+  if (box.length === 0) box = [newEntry('a1', 'starter')]
+
+  const union = (a: number[], b: number[]) => [...new Set([...a, ...b])].sort((x, y) => x - y)
+  const lifetime = { ...local.lifetime }
+  for (const k of Object.keys(lifetime) as (keyof Lifetime)[]) lifetime[k] = Math.max(local.lifetime[k], remote.lifetime[k])
+  const daily: Record<string, number> = { ...local.daily }
+  for (const [day, xp] of Object.entries(remote.daily)) daily[day] = Math.max(daily[day] ?? 0, xp)
+
+  const save: Save = {
+    ...local,
+    box,
+    activeId: box.some(e => e.id === local.activeId) ? local.activeId : box[0]!.id,
+    released,
+    dex: union(local.dex, remote.dex),
+    legendsEarned: union(local.legendsEarned, remote.legendsEarned),
+    lifetime,
+    milestone: Math.max(local.milestone, remote.milestone),
+    daily: trimDaily(daily),
+    streaks: {
+      ...local.streaks,
+      coolDays: Math.max(local.streaks.coolDays, remote.streaks.coolDays),
+      strike: Math.max(local.streaks.strike, remote.streaks.strike),
+    },
+  }
+  return { save, summary: { added, replaced, kept, dropped: local.box.length - mine.length } }
+}
+
+/** Marks a sync message; the version after it must match on both machines. */
+export const SYNC_PREFIX = 'CLAWDMON-SYNC v1 '
+
+/** The save as the other machine needs it: everything but this machine's bank and readings. */
+export function encodeSync(save: Save): string {
+  const { pending: _pending, growth: _growth, lastContext: _lastContext, rev: _rev, ...synced } = save
+  return SYNC_PREFIX + JSON.stringify(synced)
+}
+
+export type RemoteSession = { name: string; address: string }
+
+/**
+ * The user's live Remote Control sessions from the ListAgents listing, each with the
+ * `name [ref]` address SendMessage takes. Offline ones are left out.
+ */
+export function remoteSessions(listing: string): RemoteSession[] {
+  const out: RemoteSession[] = []
+  for (const line of listing.split('\n')) {
+    const m = /^\s+(.+?) \[([0-9a-f]+)\]\s+·\s+Remote Control\s+·\s+(\w+)/.exec(line)
+    if (m && m[3] !== 'offline') out.push({ name: m[1]!, address: `${m[1]} [${m[2]}]` })
+  }
+  return out
+}
+
+/** A delivery carrying a sync save: the marker, any version, then the JSON's opening brace. */
+const SYNC_MARK = /CLAWDMON-SYNC v\d+ \{/
+
+/** True for a delivered sync message, even inside the delivery's wrapper; prose that names it is not one. */
+export function isSyncMessage(text: string): boolean {
+  return SYNC_MARK.test(text)
+}
+
+/** Reads a sync message back into a valid save, or says why it cannot. Wrapper text around it is ignored. */
+export function decodeSync(text: string, dex: Dex): { save: Save } | { error: string } {
+  const at = text.search(SYNC_MARK)
+  if (at < 0) return { error: 'not a clawd-mon sync message' }
+  const body = text.slice(at)
+  if (!body.startsWith(SYNC_PREFIX)) return { error: 'sent by another clawd-mon version: update both machines' }
+  const json = body.slice(SYNC_PREFIX.length)
+  let raw: unknown
+  try {
+    raw = JSON.parse(json.slice(0, json.lastIndexOf('}') + 1))
+  } catch {
+    return { error: 'the message was cut off or damaged' }
+  }
+  if (!isRecord(raw) || !Array.isArray(raw.box)) return { error: 'the message holds no save' }
+  return { save: sanitizeSave(raw, dex) }
 }
 
 // ---------- view model ----------
@@ -1007,10 +1202,20 @@ export type CommandResult = {
   dex?: boolean
   /** The whole store should be wiped (reset-all). */
   wipe?: boolean
+  /** Arm sync; `to` null lists the other machines' sessions, otherwise sends the save there. */
+  sync?: { to: string | null }
 }
 
 const USAGE =
-  'Usage: /clawd-mon [show|hide|hint|dex|status|box|switch <name|#>|release <name|#> confirm|choose <name>|branch <name>|reset-all confirm]'
+  'Usage: /clawd-mon [show|hide|hint|dex|status|box|switch <name|#>|release <name|#> confirm|choose <name>|branch <name>|sync [<n|name>]|reset-all confirm]'
+
+const SYNC_STEPS = [
+  'Sync clawd-mon between 2 machines:',
+  '1. On both machines, open a session with clawd-mon and turn on Remote Control for it (terminal: /remote-control; Desktop: the Remote Control switch).',
+  '2. Run /clawd-mon sync on both machines. Sync stays armed for 10 minutes.',
+  "3. On each machine, run /clawd-mon sync <n|name> with the other machine's session from the list.",
+  'The same Pokémon keeps its higher level; anything new is added. Pending XP stays where it was earned.',
+].join('\n')
 
 function slug(name: string): string {
   return name
@@ -1142,7 +1347,7 @@ export function execute(
         activeId = box[0]!.id
         text += ` Active: ${entryLabel(box[0]!, dex)}.`
       }
-      return { save: { ...save, box, activeId }, text }
+      return { save: { ...save, box, activeId, released: [...save.released, target.uid] }, text }
     }
     case 'choose': {
       if (name === '') return { save, text: 'Usage: /clawd-mon choose <name>. Name any Gen 1 species; its first stage is used.' }
@@ -1168,6 +1373,9 @@ export function execute(
       if (!pick) return { save, text: `${name === '' ? 'No name given' : `"${name}" is not an evolution of ${sp.name}`}. Options: ${list}.` }
       return { save: setEntry(save, { ...entry, branch: pick.id }), text: `${sp.name} will evolve into ${pick.name}.` }
     }
+    case 'sync':
+      if (name === '') return { save, text: SYNC_STEPS, sync: { to: null } }
+      return { save, text: `Sending this save to ${name}.`, sync: { to: name } }
     case 'reset':
       return { save, text: 'reset is gone. Use /clawd-mon release <name|#> confirm for one entry, or /clawd-mon reset-all confirm for everything.' }
     case 'reset-all':

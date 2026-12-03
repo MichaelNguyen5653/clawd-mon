@@ -1,7 +1,7 @@
-import { describe, expect, mock, test } from 'claude-code/testing'
+import { describe, expect, mock, test, type Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { activeEntry, newEntry, newSave, type Entry, type Save } from '../hooks/engine'
+import { activeEntry, encodeSync, newEntry, newSave, type Entry, type Save } from '../hooks/engine'
 import { GROWTH, SPECIES } from './fixtures'
 
 const PLUGIN = 'clawd-mon'
@@ -31,7 +31,7 @@ const COMMAND = {
 const BOUNDS = { '1': [28, 30, 35, 33], egg: [34, 34, 28, 30] }
 const MESSAGES = [{ role: 'user' as const, text: 'hello', toolUses: [] }]
 
-type Counters = { compacts: number; compacted?: boolean; percent?: number; compactGate?: Promise<void>; onCompactCommand?: () => void; spriteReads: string[]; toasts: string[]; saveReads: number; onSaveRead?: (n: number) => void; store: Map<string, unknown>; agents?: Array<{ id: string; name?: string; description: string; type: string; status: 'pending' | 'running' | 'waiting' | 'idle' | 'completed' | 'failed' | 'killed' }>; toolGate?: Promise<void>; toolResult?: (e: { tool: string }) => unknown }
+type Counters = { compacts: number; compacted?: boolean; percent?: number; compactWindow?: number; compactGate?: Promise<void>; onCompactCommand?: () => void; spriteReads: string[]; toasts: string[]; saveReads: number; onSaveRead?: (n: number) => void; store: Map<string, unknown>; agents?: Array<{ id: string; name?: string; description: string; type: string; status: 'pending' | 'running' | 'waiting' | 'idle' | 'completed' | 'failed' | 'killed' }>; toolGate?: Promise<void>; toolResult?: (e: { tool: string }) => unknown }
 
 /** The engine beneath the plugin: fixed usage, the data files, a sprite, a compact that works. */
 function world(on: On, percent = 62, options: { noSprites?: boolean; noLists?: boolean } = {}): Counters {
@@ -50,11 +50,17 @@ function world(on: On, percent = 62, options: { noSprites?: boolean; noLists?: b
   })
   on('store.keys', () => ({ value: [...seen.store.keys()] }))
   mock.clock(on)
-  on('session.usage', () => ({
+  on('session.usage', (_$, e) => ({
     value: {
       startedAt: 0,
       // The reading stays at its pre-compact figures until a test sets the next response's percent.
-      context: { tokens: (seen.percent ?? percent) * 2000, window: 200_000, percent: seen.percent ?? percent },
+      context: {
+        tokens: (seen.percent ?? percent) * 2000,
+        window: 200_000,
+        percent: seen.percent ?? percent,
+        // /context's breakdown, only when asked: its window is the auto-compact window.
+        ...(e.breakdown && seen.compactWindow ? { breakdown: { rawMaxTokens: seen.compactWindow } as never } : {}),
+      },
       rateLimits: [],
     },
   }))
@@ -125,6 +131,12 @@ function world(on: On, percent = 62, options: { noSprites?: boolean; noLists?: b
 }
 
 const A = activeEntry
+
+/** session.start loads in the background: give that work a moment to land. */
+function settle(): Promise<void> {
+  const timers = globalThis as unknown as { setTimeout: (fn: () => void, ms: number) => void }
+  return new Promise(r => timers.setTimeout(r, 20))
+}
 const ENTRY_KEYS = new Set(['phase', 'target', 'speciesId', 'chosen', 'xp', 'eggStage', 'compacts', 'branch', 'origin', 'eggClaimed'])
 
 /** A one-entry save; `extra` mixes entry and save fields. */
@@ -434,6 +446,7 @@ describe('band', () => {
     seen.store.set('save', mon(1, 5000))
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    await settle()
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
     await ui.press({ key: 'tab-levels' })
     expect(await ui.find({ type: 'Text', text: /2 used · 3 calls/ })).toBeDefined()
@@ -453,6 +466,7 @@ describe('band', () => {
   test('a random egg stays a surprise: no species name, and the species is stored', async ($, on) => {
     const seen = world(on)
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    await settle()
     const stored = seen.store.get('save') as Save
     expect(A(stored).target).not.toBeNull()
     expect(A(stored).chosen).toBe(false)
@@ -469,6 +483,21 @@ describe('band', () => {
     expect(await ui.find({ type: 'Svg' })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /Bulbasaur/ })).toBeDefined()
     await ui.unmount()
+  })
+
+  test('context is measured against the auto-compact window, not the model window', async ($, on) => {
+    const seen = world(on, 23) // 46K tokens of a 200K model window
+    seen.compactWindow = 100_000
+    seen.store.set('save', mon(1, 5000))
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    await settle()
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
+    await ui.press({ key: 'tab-levels' })
+    expect(await ui.find({ type: 'Text', text: /Context 46% · 46K \/ 100K/ })).toBeDefined()
+    await ui.unmount()
+    seen.compactWindow = undefined
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    await settle()
   })
 
   test('recommends evolving at 60% context, not below', async ($, on) => {
@@ -1022,5 +1051,58 @@ describe('actions tab', () => {
     expect(await ui.find({ type: 'Text', text: /^Current action - Idle$/ })).toBeDefined()
     expect(await agentRows(ui)).toBe(1)
     await ui.unmount()
+  })
+})
+
+describe('sync over Remote Control', () => {
+  const LISTING = ['Peer sessions (2):', '  snowflake [3bd685]  ·  Remote Control  ·  idle', '  FL27 [8bf7d5]  ·  Remote Control  ·  offline'].join('\n')
+  const other = (): Save => ({ ...mon(1, 5000), box: [{ ...hatchedEntry('a1', 1, 5000), uid: 'u-bulba' }, { ...hatchedEntry('a2', 25, 900), uid: 'u-pika' }] })
+  const wrapped = (s: Save) => `<cross-session-message from="bridge:session_x" from-name="snowflake">${encodeSync(s)}</cross-session-message>`
+  const receive = ($: Engine, text: string) =>
+    $.session.receive({ origin: { kind: 'peer' }, text } as never) as Promise<{ text?: string; consumed?: string }>
+
+  test('a sync save that arrives unarmed is taken from the model and changes nothing', async ($, on) => {
+    const seen = world(on)
+    seen.store.set('save', { ...mon(1, 5000), box: [{ ...hatchedEntry('a1', 1, 5000), uid: 'u-bulba' }] })
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    await settle()
+    const r = await receive($, wrapped(other()))
+    expect(r.consumed).toBeDefined()
+    expect((seen.store.get('save') as Save).box).toHaveLength(1)
+    expect(seen.toasts.some(t => /ignored/.test(t))).toBe(true)
+  })
+
+  test('armed: lists the other machine, sends this save, merges theirs', async ($, on) => {
+    const seen = world(on)
+    const sent: { to: string; text: string }[] = []
+    on('session.send', (_$, e) => {
+      sent.push({ to: e.to, text: e.text })
+      return { isDelivered: true }
+    })
+    seen.toolResult = e => (e.tool === 'ListAgents' ? { result: { text: LISTING } } : undefined)
+    seen.store.set('save', { ...mon(1, 5000), box: [{ ...hatchedEntry('a1', 1, 5000), uid: 'u-bulba' }] })
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    await settle()
+    const listed = await $.command.run({ command: PLUGIN, args: 'sync', ...COMMAND })
+    expect(JSON.stringify(listed)).toMatch(/1\. snowflake/)
+    expect(JSON.stringify(listed)).not.toMatch(/FL27/)
+    await $.command.run({ command: PLUGIN, args: 'sync 1', ...COMMAND })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.to).toBe('snowflake [3bd685]')
+    expect(sent[0]!.text.startsWith('CLAWDMON-SYNC v1 ')).toBe(true)
+    const r = await receive($, wrapped(other()))
+    expect(r.consumed).toBeDefined()
+    const box = (seen.store.get('save') as Save).box
+    expect(box.map(e => e.uid).sort()).toEqual(['u-bulba', 'u-pika'])
+    expect(seen.toasts.some(t => /synced: 1 new/.test(t))).toBe(true)
+  })
+
+  test('ordinary messages pass through untouched', async ($, on) => {
+    world(on)
+    on('session.receive', (_$, e) => ({ text: e.text })) // core queues it as received
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    const r = await receive($, 'please send the CLAWDMON-SYNC-PROBE small one')
+    expect(r.consumed).toBeUndefined()
+    expect(r.text).toBe('please send the CLAWDMON-SYNC-PROBE small one')
   })
 })

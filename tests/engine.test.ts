@@ -12,7 +12,13 @@ import {
   bankTokens,
   bst,
   configFrom,
+  contextPercent,
   decayPending,
+  decodeSync,
+  encodeSync,
+  isSyncMessage,
+  remoteSessions,
+  mergeSaves,
   dragFactor,
   execute,
   levelOf,
@@ -39,6 +45,11 @@ import {
 import { DEX } from './fixtures'
 
 const A = activeEntry
+
+/** A save with its random uids blanked, for comparing two freshly made saves. */
+function noUids(s: Save): Save {
+  return { ...s, box: s.box.map(e => ({ ...e, uid: '' })) }
+}
 
 const CFG = DEFAULT_CONFIG
 const DAY = '2026-10-06'
@@ -160,6 +171,33 @@ describe('pending bank and decay', () => {
     expect(Object.keys(s.daily)).toHaveLength(14)
     expect(s.daily['2026-09-01']).toBeUndefined()
     expect(s.daily['2026-09-20']).toBe(1)
+  })
+})
+
+describe('auto-compact window', () => {
+  test('context percent is tokens over the auto-compact window, rounded', async () => {
+    expect(contextPercent(200_000, 500_000)).toBe(40)
+    expect(contextPercent(200_000, 1_000_000)).toBe(20)
+    expect(contextPercent(367_000, 400_000)).toBe(92)
+  })
+
+  test('no window or no tokens: no percent', async () => {
+    expect(contextPercent(200_000, 0)).toBeUndefined()
+    expect(contextPercent(undefined, 500_000)).toBeUndefined()
+  })
+
+  test('a compact near the default 400K auto-compact qualifies; the same tokens over 1M do not', async () => {
+    const s = mon(25, 0, 0)
+    const onWindow = applyCompact(s, DEX, { trigger: 'auto', percent: contextPercent(367_000, 400_000) }, CFG)
+    const onModel = applyCompact(s, DEX, { trigger: 'auto', percent: contextPercent(367_000, 1_000_000) }, CFG)
+    expect(onWindow.save.milestone).toBe(1)
+    expect(onModel.save.milestone).toBe(0)
+  })
+
+  test('420K on a 500K window recommends a compact and decays pending', async () => {
+    const percent = contextPercent(420_000, 500_000)
+    expect(recommendation({ window: 500_000, tokens: 420_000, percent }, newSave(), CFG).recommend).toBe(true)
+    expect(decayPending({ ...newSave(), pending: 1000 }, percent, CFG).pending).toBeLessThan(1000)
   })
 })
 
@@ -564,7 +602,7 @@ describe('commands', () => {
     expect(ask.wipe).toBeUndefined()
     expect(ask.text).toMatch(/reset-all confirm/)
     const done = run(s, 'reset-all confirm')
-    expect(done.save).toEqual(ensureTarget(newSave(), DEX, ctx.rng))
+    expect(noUids(done.save)).toEqual(noUids(ensureTarget(newSave(), DEX, ctx.rng)))
     expect(done.wipe).toBe(true)
     expect(done.save.lifetime.tokens).toBe(0)
     const roll = (n: number) => execute(s, DEX, 'reset-all confirm', { day: DAY, rng: () => n })
@@ -1245,7 +1283,7 @@ describe('config and save hygiene', () => {
 
   test('sanitizeSave survives junk and unknown species', async () => {
     for (const junk of [null, undefined, 5, 'x', [], {}]) {
-      expect(sanitizeSave(junk, DEX)).toEqual(newSave())
+      expect(noUids(sanitizeSave(junk, DEX))).toEqual(noUids(newSave()))
     }
     const bad = sanitizeSave(mon(999, 5), DEX)
     expect(A(bad).phase).toBe('egg')
@@ -1354,5 +1392,175 @@ describe('aura', () => {
     expect(execute(mon(1, DEX.growth['medium-slow'][6]!), DEX, 'status', { day: DAY, rng: () => 0 }).text).toMatch(
       /Aura: none; grows at Lv 8\./,
     )
+  })
+})
+
+describe('sync between machines', () => {
+  const uids = (s: Save) => s.box.map(e => e.uid).sort()
+  const byUid = (s: Save, uid: string) => s.box.find(e => e.uid === uid)
+
+  test('same uid on both machines: the higher level is kept, once', async () => {
+    const a = withBox([hatched(1, 12, { uid: 'u1' })], 'a1')
+    const b = withBox([hatched(1, 20, { uid: 'u1' })], 'a1')
+    const { save } = mergeSaves(a, b, DEX)
+    expect(save.box).toHaveLength(1)
+    expect(levelOf(save.box[0]!.xp, DEX.species.find(sp => sp.id === 1)!.growthRate, DEX.growth)).toBe(20)
+  })
+
+  test('same line, different uids: the higher level is the same Pokémon', async () => {
+    const a = withBox([hatched(1, 8, { uid: 'x' })], 'a1')
+    const b = withBox([hatched(2, 20, { uid: 'y' })], 'a1')
+    const { save } = mergeSaves(a, b, DEX)
+    expect(save.box).toHaveLength(1)
+    expect(save.box[0]!.speciesId).toBe(2)
+    expect(save.box[0]!.uid).toBe('y')
+  })
+
+  test('a Pokémon only on the other machine is added with a fresh local id', async () => {
+    const a = withBox([hatched(1, 8, { uid: 'x' })], 'a1')
+    const b = withBox([hatched(1, 8, { uid: 'x' }), hatched(25, 5, { id: 'a2', uid: 'p' })], 'a1')
+    const { save, summary } = mergeSaves(a, b, DEX)
+    expect(save.box).toHaveLength(2)
+    expect(byUid(save, 'p')!.id).toBe('a2')
+    expect(summary.added).toBe(1)
+  })
+
+  test('eggs match by uid only, never by line', async () => {
+    const a = withBox([eggEntry({ uid: 'e1', target: 1 })], 'a1')
+    const b = withBox([eggEntry({ uid: 'e2', target: 1 })], 'a1')
+    expect(uids(mergeSaves(a, b, DEX).save)).toEqual(['e1', 'e2'])
+  })
+
+  test('a released uid stays gone on both sides', async () => {
+    const a = withBox([hatched(1, 8, { uid: 'x' })], 'a1', { released: ['p'] })
+    const b = withBox([hatched(1, 8, { uid: 'x' }), hatched(25, 5, { id: 'a2', uid: 'p' })], 'a1')
+    expect(uids(mergeSaves(a, b, DEX).save)).toEqual(['x'])
+    expect(uids(mergeSaves(b, a, DEX).save)).toEqual(['x'])
+    expect(mergeSaves(b, a, DEX).save.released).toEqual(['p'])
+  })
+
+  test('release records the uid', async () => {
+    const s = withBox([hatched(1, 8, { uid: 'x' }), hatched(25, 5, { id: 'a2', uid: 'p' })], 'a1')
+    const r = execute(s, DEX, 'release pikachu confirm', { day: DAY, cfg: CFG })
+    expect(r.save.released).toEqual(['p'])
+  })
+
+  test('both directions give the same box, and merging again changes nothing', async () => {
+    const a = withBox(
+      [hatched(1, 8, { uid: 'x' }), hatched(1, 15, { id: 'a2', uid: 'x2' }), eggEntry({ id: 'a3', uid: 'e1', target: 4 })],
+      'a1',
+    )
+    const b = withBox([hatched(2, 20, { uid: 'y' }), hatched(25, 9, { id: 'a2', uid: 'p' }), eggEntry({ id: 'a3', uid: 'e1', target: 4, xp: 50 })], 'a1')
+    const ab = mergeSaves(a, b, DEX).save
+    const ba = mergeSaves(b, a, DEX).save
+    const contents = (s: Save) => s.box.map(({ id: _id, ...rest }) => rest).sort((p, q) => p.uid.localeCompare(q.uid))
+    expect(contents(ab)).toEqual(contents(ba))
+    expect(contents(mergeSaves(ab, b, DEX).save)).toEqual(contents(ab))
+    expect(contents(mergeSaves(ab, ba, DEX).save)).toEqual(contents(ab))
+  })
+
+  test('totals take the larger side; dex and legends join; pending stays local', async () => {
+    const a = withBox([hatched(1, 8, { uid: 'x' })], 'a1', {
+      pending: 100,
+      milestone: 3,
+      dex: [1],
+      lifetime: { tokens: 10, xp: 5, compacts: 9, hatches: 1, evolutions: 0, fullLines: 0 },
+      daily: { [DAY]: 4 },
+    })
+    const b = withBox([hatched(1, 8, { uid: 'x' })], 'a1', {
+      pending: 7,
+      milestone: 5,
+      dex: [25],
+      legendsEarned: [144],
+      lifetime: { tokens: 20, xp: 1, compacts: 2, hatches: 3, evolutions: 1, fullLines: 0 },
+      daily: { [DAY]: 9 },
+    })
+    const { save } = mergeSaves(a, b, DEX)
+    expect(save.pending).toBe(100)
+    expect(save.milestone).toBe(5)
+    expect(save.dex).toEqual([1, 25])
+    expect(save.legendsEarned).toEqual([144])
+    expect(save.lifetime).toEqual({ tokens: 20, xp: 5, compacts: 9, hatches: 3, evolutions: 1, fullLines: 0 })
+    expect(save.daily[DAY]).toBe(9)
+  })
+
+  test('the active Pokémon stays active, or the entry that won its match takes over', async () => {
+    const a = withBox([hatched(1, 8, { uid: 'x' })], 'a1')
+    const b = withBox([hatched(2, 20, { uid: 'y' })], 'a1')
+    const { save } = mergeSaves(a, b, DEX)
+    expect(activeEntry(save).uid).toBe('y')
+  })
+
+  test('a save without uids gets one per entry and stays valid', async () => {
+    const legacy = JSON.parse(JSON.stringify(withBox([hatched(1, 8), hatched(25, 5, { id: 'a2' })], 'a1'))) as Record<string, unknown>
+    for (const e of legacy.box as Record<string, unknown>[]) delete e.uid
+    const s = sanitizeSave(legacy, DEX)
+    expect(s.box).toHaveLength(2)
+    expect(s.box.every(e => /^[0-9a-f]{12}$/.test(e.uid))).toBe(true)
+    expect(new Set(s.box.map(e => e.uid)).size).toBe(2)
+    expect(s.released).toEqual([])
+  })
+
+  test('a sync message round-trips; anything else is refused without a save', async () => {
+    const a = withBox([hatched(1, 8, { uid: 'x' })], 'a1', { pending: 55 })
+    const text = encodeSync(a)
+    expect(text.startsWith('CLAWDMON-SYNC v1 ')).toBe(true)
+    const back = decodeSync(text, DEX)
+    expect('save' in back && back.save.box[0]!.uid).toBe('x')
+    expect('save' in back && back.save.pending).toBe(0)
+    expect('error' in decodeSync('CLAWDMON-SYNC v1 {not json', DEX)).toBe(true)
+    expect('error' in decodeSync('CLAWDMON-SYNC v9 {}', DEX)).toBe(true)
+    expect('error' in decodeSync('hello', DEX)).toBe(true)
+  })
+})
+
+describe('sync command and delivery', () => {
+  test('sync with no argument explains the Remote Control steps and asks for the list', async () => {
+    const r = execute(newSave(), DEX, 'sync', { day: DAY })
+    expect(r.text).toMatch(/Remote Control/)
+    expect(r.text).toMatch(/both machines/)
+    expect(r.sync).toEqual({ to: null })
+  })
+
+  test('sync <name> asks to send to that session', async () => {
+    expect(execute(newSave(), DEX, 'sync snowflake', { day: DAY }).sync).toEqual({ to: 'snowflake' })
+    expect(execute(newSave(), DEX, 'sync 2', { day: DAY }).sync).toEqual({ to: '2' })
+  })
+
+  test('a sync message wrapped by the delivery still decodes', async () => {
+    const a = withBox([hatched(1, 8, { uid: 'x' })], 'a1')
+    const wrapped = '<cross-session-message from="bridge:s" from-name="a">' + encodeSync(a) + '</cross-session-message>'
+    expect(isSyncMessage(wrapped)).toBe(true)
+    const back = decodeSync(wrapped, DEX)
+    expect('save' in back && back.save.box[0]!.uid).toBe('x')
+  })
+
+  test('talk about sync is not a sync message', async () => {
+    expect(isSyncMessage('please send the CLAWDMON-SYNC-PROBE small one')).toBe(false)
+    expect(isSyncMessage('the CLAWDMON-SYNC v1 format is plain JSON')).toBe(false)
+    expect(isSyncMessage('CLAWDMON-SYNC v1 {"box":[]}')).toBe(true)
+  })
+})
+
+describe('sync session list', () => {
+  const LISTING = [
+    'This session is Clawdmon Project [ebea84] - the name other sessions use to message it.',
+    '',
+    'Peer sessions (4):',
+    '  Revizto 5 Update [c43006]  ·  interactive  ·  idle  ·  Claude Desktop session  ·  started 47m ago',
+    '  snowflake [3bd685]  ·  Remote Control  ·  idle',
+    '  Phramer PDF editor web app [0f81bf]  ·  Remote Control  ·  busy',
+    '  FL27 [8bf7d5]  ·  Remote Control  ·  offline',
+  ].join('\n')
+
+  test('lists live Remote Control sessions only, addressed by name and ref', async () => {
+    expect(remoteSessions(LISTING)).toEqual([
+      { name: 'snowflake', address: 'snowflake [3bd685]' },
+      { name: 'Phramer PDF editor web app', address: 'Phramer PDF editor web app [0f81bf]' },
+    ])
+  })
+
+  test('nothing listed: empty', async () => {
+    expect(remoteSessions('No peer sessions.')).toEqual([])
   })
 })
