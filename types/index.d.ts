@@ -155,6 +155,8 @@ declare module 'claude-code' {
       dexOpen: boolean
       /** This session: the in-band help is open. */
       hintOpen: boolean
+      /** The page of the open help or dex, from 0. */
+      page: number
       /** Per session, not shared: tools and agents of this session. */
       tools: ClawdMonTools
       agents: ClawdMonAgents

@@ -136,8 +136,8 @@ Agent rows with no tool in flight: `Waiting` (idle teammate), `Starting`, else t
 `/clawd-mon [show|hide|hint|dex|status|box|switch <name|#>|release <name|#> confirm|choose <name>|branch <name>|reset-all confirm]`
 
 - `show` / `hide`: band on/off. × on the band = hide.
-- `hint`: open the in-band help (same as the `!hint` button; Cancel closes it).
-- `dex`: the catalog in the band (same Cancel as `!hint`; opening one closes the other). Header `Dex n/151 · ★ n/4`, then a counts line `Starters n/9 · Common n/59 · Uncommon n/55 · Rare n/23` (all non-legendary species by tier), then one row per legendary: silhouette and `???` until earned, lore line, goal, progress or `locked`.
+- `hint`: open the in-band help (same as the `!hint` button). It takes the place of the tab's rows; `▲` / `▼` turn its pages. Click `!hint` again, a tab or Cancel to hide it.
+- `dex`: the catalog in the band (pages and hides like `!hint`, with the `dex` button; opening one closes the other). Header `Dex n/151 · ★ n/4`, then a counts line `Starters n/9 · Common n/59 · Uncommon n/55 · Rare n/23` (all non-legendary species by tier), then one row per legendary: silhouette and `???` until earned, lore line, goal, progress or `locked`.
 - `status`: active entry, evolution gates, days to next evolution (Pokémon only, recent daily pace), box size, egg progress N/15, lifetime totals.
 - `box`: list entries: number, active marker, name or Egg, level.
 - `switch <name|#>`: make an entry active. Free, no confirm.

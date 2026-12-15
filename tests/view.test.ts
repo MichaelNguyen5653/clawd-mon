@@ -24,6 +24,8 @@ import {
   HINT_COMMANDS,
   hintRows,
   hintRules,
+  pageSlice,
+  wrappedRows,
   milestoneLine,
   pendingLine,
   spriteSvg,
@@ -364,6 +366,28 @@ describe('legendary star and dex text', () => {
     expect(dexRows(v, 1)).toHaveLength(2)
     expect(dexRows(v, 0)).toHaveLength(2)
     expect(dexRows(v, 2)[1]).toMatch(/^Starters/)
+  })
+
+  test('pages never pass the budget, cover every item once, and clamp the page asked for', async () => {
+    const heights = [1, 1, 3, 3, 3, 3, 3]
+    for (let budget = 1; budget < 20; budget++) {
+      const { pages } = pageSlice(heights, budget, 0)
+      let next = 0
+      for (let p = 0; p < pages; p++) {
+        const { from, to } = pageSlice(heights, budget, p)
+        expect(from).toBe(next)
+        expect(to).toBeGreaterThan(from)
+        const rows = heights.slice(from, to).reduce((a, b) => a + b, 0)
+        expect(rows <= budget || to - from === 1).toBe(true)
+        next = to
+      }
+      expect(next).toBe(heights.length)
+    }
+    expect(pageSlice(heights, 8, 99).page).toBe(pageSlice(heights, 8, 0).pages - 1)
+    expect(pageSlice(heights, 8, -1).page).toBe(0)
+    expect(pageSlice([], 8, 0)).toEqual({ from: 0, to: 0, page: 0, pages: 1 })
+    expect(wrappedRows('', 10)).toBe(1)
+    expect(wrappedRows('x'.repeat(21), 10)).toBe(3)
   })
 
   test('the silhouette is a black fill of the same cropped sprite and stays small', async () => {

@@ -290,17 +290,65 @@ describe('band', () => {
     await ui.unmount()
   })
 
-  test('on a short terminal the commands collapse to one row and Cancel stays', async ($, on) => {
-    const seen = world(on, 20)
-    seen.store.set('save', mon(1, 5000))
-    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
-    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND })
-    await ui.press({ key: 'hint' })
-    expect(await ui.find({ key: 'hint-cancel' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Commands: show · hide · hint · dex · status · box/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /\/clawd-mon switch <name\|#>:/ })).toBeUndefined()
-    await ui.unmount()
-  })
+  // The desktop app hands maxRows 12 and shows no more than that; the fixture is a 6-row terminal.
+  const SIZES = [['desktop', 12], ['terminal', 6]] as const
+
+  for (const panel of ['hint', 'dex'] as const) {
+    test(`every row of a tall ${panel} is reached with the pager, and Cancel is on every page`, async ($, on) => {
+      const seen = world(on, 20)
+      for (const [surface, maxRows] of SIZES) {
+        seen.store.set('save', mon(1, 5000))
+        await $.session.start({ cwd: '.', surface, isInteractive: true })
+        const want = panel === 'hint'
+          ? [/\/compact to level up/, /New egg: fully evolve/, /\/clawd-mon show/, /\/clawd-mon sync|\/clawd-mon reset-all confirm/]
+          : [/^Dex \d+\/\d+ · ★/, /^Starters/, /Stay cool/, /Strike first/, /Rebirth/, /Needs all three birds/]
+        const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND, props: { ...BAND.props, maxRows } })
+        await ui.press({ key: panel })
+        let pages = 1
+        while (pages < 20 && !(await ui.find({ type: 'Text', text: new RegExp(`^1/${pages}$`) }))) pages++
+        expect(pages).toBeGreaterThan(1)
+        const met = new Set<number>()
+        for (let i = 0; i < pages; i++) {
+          expect(await ui.find({ type: 'Text', text: new RegExp(`^${i + 1}/${pages}$`) })).toBeDefined()
+          for (const [n, text] of want.entries()) if (await ui.find({ type: 'Text', text })) met.add(n)
+          expect(await ui.find({ key: `${panel}-cancel` })).toBeDefined()
+          await ui.press({ key: 'page-down' })
+        }
+        expect(met.size).toBe(want.length)
+        // Past the end stays on the last page; reopening starts at the first.
+        expect(await ui.find({ type: 'Text', text: new RegExp(`^${pages}/${pages}$`) })).toBeDefined()
+        await ui.press({ key: 'page-up' })
+        expect(await ui.find({ type: 'Text', text: new RegExp(`^${pages - 1}/${pages}$`) })).toBeDefined()
+        await ui.press({ key: panel })
+        await ui.press({ key: panel })
+        expect(await ui.find({ type: 'Text', text: new RegExp(`^1/${pages}$`) })).toBeDefined()
+        await ui.press({ key: panel })
+        await ui.unmount()
+      }
+    })
+
+    test(`clicking ${panel} again hides it and brings the tab back; a tab click hides it too`, async ($, on) => {
+      const seen = world(on, 20)
+      for (const [surface, maxRows] of SIZES) {
+        seen.store.set('save', mon(1, 5000))
+        await $.session.start({ cwd: '.', surface, isInteractive: true })
+        const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND, props: { ...BAND.props, maxRows } })
+        expect(await ui.find({ type: 'Text', text: /Idle/ })).toBeDefined()
+        await ui.press({ key: panel })
+        expect(await ui.find({ key: `${panel}-cancel` })).toBeDefined()
+        expect(await ui.find({ type: 'Text', text: /Idle/ })).toBeUndefined()
+        await ui.press({ key: panel })
+        expect(await ui.find({ key: `${panel}-cancel` })).toBeUndefined()
+        expect(await ui.find({ type: 'Text', text: /Idle/ })).toBeDefined()
+        await ui.press({ key: panel })
+        await ui.press({ key: 'tab-levels' })
+        expect(await ui.find({ key: `${panel}-cancel` })).toBeUndefined()
+        expect(await ui.find({ type: 'Text', text: /XP/ })).toBeDefined()
+        await ui.press({ key: 'tab-actions' })
+        await ui.unmount()
+      }
+    })
+  }
 
   test('the dex view opens from the command on both surfaces: header, legendary rows, Cancel; Mew unmentioned', async ($, on) => {
     const seen = world(on, 20)
@@ -354,22 +402,6 @@ describe('band', () => {
     expect(await ui.find({ type: 'Text', text: /Dex 0\/\d+ · ★ 1\/4/ })).toBeDefined()
     expect((await ui.findAll({ type: 'Svg' })).length).toBeGreaterThanOrEqual(5)
     await ui.unmount()
-  })
-
-  test('on a short terminal the dex keeps its header and Cancel and drops rows', async ($, on) => {
-    const seen = world(on, 20)
-    seen.store.set('save', mon(1, 5000))
-    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: PLUGIN, args: 'dex', ...COMMAND })
-    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND })
-    expect(await ui.find({ type: 'Text', text: /^Dex \d+\/\d+ · ★/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^Starters \d+\/\d+ · Common \d+\/\d+ · Uncommon \d+\/\d+ · Rare \d+\/\d+$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /Frozen bird of legend/ })).toBeUndefined()
-    expect(await ui.find({ key: 'dex-cancel' })).toBeDefined()
-    await ui.unmount()
-    const big = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND, props: { ...BAND.props, maxRows: 40 } })
-    expect(await big.find({ type: 'Text', text: /Frozen bird of legend/ })).toBeDefined()
-    await big.unmount()
   })
 
   test('a cool day streak that completes earns Articuno at turn.complete, with its toast', async ($, on) => {

@@ -267,6 +267,31 @@ export function dexRows(v: DexView, budget: number): string[] {
   return [header, counts, ...v.rows.map(dexRowLine)].slice(0, Math.max(2, budget))
 }
 
+// ---------- help and dex pages ----------
+
+/** Rows a text wraps to in `columns` cells. */
+export function wrappedRows(text: string, columns: number): number {
+  return Math.max(1, Math.ceil(text.length / Math.max(1, columns)))
+}
+
+/**
+ * Splits items of these heights into pages of at most `budget` rows (an item taller than that gets its
+ * own page) and returns the slice of the page asked for, clamped to the ones there are.
+ */
+export function pageSlice(heights: readonly number[], budget: number, page: number): { from: number; to: number; page: number; pages: number } {
+  const starts = [0]
+  let used = 0
+  heights.forEach((h, i) => {
+    if (used > 0 && used + h > budget) {
+      starts.push(i)
+      used = 0
+    }
+    used += h
+  })
+  const at = Math.max(0, Math.min(starts.length - 1, page))
+  return { from: starts[at] ?? 0, to: starts[at + 1] ?? heights.length, page: at, pages: starts.length }
+}
+
 // ---------- sprite ----------
 
 /** viewBox [x, y, side, side]: the content box padded to a square, plus 2 px a side. */
