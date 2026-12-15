@@ -10,12 +10,17 @@ import { fileURLToPath } from 'node:url'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const dir = join(root, 'assets', 'sprites')
 
-/** Alpha channel of a PNG as { width, height, alpha: Uint8Array }; opaque when it has none. */
+/**
+ * Alpha channel of a PNG as { width, height, alpha: Uint8Array }; opaque when it has none. With it, for
+ * shiny-palettes.mjs: the colour type, the PLTE bytes (null without one) and `pixel(x, y)`, the raw sample
+ * (palette index, or the packed channel bytes).
+ */
 export function decodeAlpha(buf) {
   if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not a PNG')
   let pos = 8
   let ihdr = null
   let palAlpha = null
+  let palette = null
   const idat = []
   while (pos < buf.length) {
     const len = buf.readUInt32BE(pos)
@@ -29,7 +34,8 @@ export function decodeAlpha(buf) {
         color: data[9],
         interlace: data[12],
       }
-    } else if (type === 'tRNS') palAlpha = data
+    } else if (type === 'PLTE') palette = data
+    else if (type === 'tRNS') palAlpha = data
     else if (type === 'IDAT') idat.push(data)
     else if (type === 'IEND') break
     pos += 12 + len
@@ -81,7 +87,12 @@ export function decodeAlpha(buf) {
       }
     }
   }
-  return { width, height, alpha }
+  const pixel = (x, y) => {
+    if (color !== 3) return [...rows.subarray(y * stride + x * bpp, y * stride + (x + 1) * bpp)]
+    const bit = x * depth
+    return (rows[y * stride + (bit >> 3)] >> (8 - depth - (bit & 7))) & ((1 << depth) - 1)
+  }
+  return { width, height, alpha, color, palette, pixel }
 }
 
 /** [x, y, w, h] of the pixels that are not fully transparent, or null for an empty image. */

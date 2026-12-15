@@ -21,6 +21,7 @@ import {
   progress,
   recommendation,
   rarity,
+  SCENE_LEVEL,
 } from '../hooks/engine.ts'
 import {
   AMBER,
@@ -39,6 +40,8 @@ import {
   statsLine,
   pendingLine,
   rarityLabel,
+  recolourPng,
+  SCENE_OF,
   spriteSvg,
   textBar,
   titleOf,
@@ -54,6 +57,7 @@ try {
 } catch {
   console.warn('data/sprite-bounds.json missing: run node tools/sprite-bounds.mjs first (sprites uncropped)')
 }
+const shinyPalettes = readJson('data/shiny.json')
 const cfg = DEFAULT_CONFIG
 const species = id => dex.species.find(s => s.id === id)
 
@@ -111,10 +115,15 @@ function view(save, u) {
   return { p, rec, u, key: p.kind === 'egg' ? 'egg' : String(p.id) }
 }
 
+/** The shiny's PNG, as register.tsx makes it. */
+const shinyPng = key => (shinyPalettes[key] ? recolourPng(png(String(key)), shinyPalettes[key]) : png(`${key}-shiny`))
+
 /** One desktop band, laid out like register.tsx draws it. */
-function desktopBand({ save, usage: u, label, hint = false, tab = 'levels', activity = null, agents = [], animate = false }) {
-  const { p, rec, key } = view(save, u)
-  const b64 = png(key)
+function desktopBand({ save, usage: u, label, hint = false, tab = 'levels', activity = null, agents = [], animate = false, part = 'day' }) {
+  const { p, rec, key: plainKey } = view(save, u)
+  const isShiny = p.kind === 'mon' && p.shiny
+  const key = isShiny && !shinyPalettes[plainKey] ? `${plainKey}-shiny` : plainKey
+  const b64 = isShiny ? shinyPng(plainKey) : png(key)
   const svg = b64
     ? spriteSvg({
         base64: b64,
@@ -125,6 +134,8 @@ function desktopBand({ save, usage: u, label, hint = false, tab = 'levels', acti
         aura: p.kind === 'mon' ? p.aura : 0,
         types: p.kind === 'mon' ? p.types : [],
         owner: p.kind === 'mon' ? { rarity: p.rarity, extras: p.extras } : undefined,
+        shiny: isShiny,
+        scene: p.kind === 'mon' && p.level >= SCENE_LEVEL ? part : null,
       })
     : ''
   const color = contextColor(u?.percent, cfg)
@@ -427,7 +438,36 @@ const auraBands = [
 const auraSection = `<section><h2><span>✦</span> Aura by level (engine-picked tier), animated.</h2><div class="pair"><div class="panel light">${auraBands.map(desktopBand).join('')}</div><div class="panel dark">${auraBands.map(desktopBand).join('')}</div></div></section>
 <section><h2><span>✦</span> Aura tiers 0-4 per type: glow · 3 particles · 6 (half in the second type) · gold crown.</h2><div class="pair"><div class="panel light">${auraRows()}</div><div class="panel dark">${auraRows()}</div></div></section>`
 
-const extra = dexSections + '\n' +
+// ---------- shinies and backgrounds ----------
+
+const shinyPair = ({ id, name }) => {
+  const draw = (b64, key, shiny) => spriteSvg({ base64: b64, bounds: bounds[key] ?? bounds[id], size: 64, animate: true, shiny })
+  return `<div class="tile">${draw(png(String(id)), id, false)}${draw(shinyPng(id), `${id}-shiny`, true)}<div class="sub">${esc(name)}</div></div>`
+}
+const SCENE_IDS = { meadow: 133, sea: 130, volcano: 6, cave: 95, storm: 25, swamp: 94, snow: 144, cosmos: 150 }
+const sceneTile = (name, part) => {
+  const id = SCENE_IDS[name]
+  const { types } = species(id)
+  return `<div class="tile">${spriteSvg({ base64: png(String(id)), bounds: bounds[id], size: 80, animate: true, aura: 2, types, scene: part })}<div class="sub">${name}</div></div>`
+}
+const shinyMon = (id, level) => {
+  const s = mon(id, level)
+  return { ...s, box: s.box.map(e => ({ ...e, shiny: true })) }
+}
+const sceneBands = [
+  { save: shinyMon(6, 40), usage: usage(30), label: 'Shiny Charizard Lv 40', animate: true },
+  { save: shinyMon(59, 40), usage: usage(30), label: 'Shiny Arcanine (its own picture)', animate: true },
+  { save: mon(7, 14), usage: usage(30), label: `Squirtle Lv 14: below Lv ${SCENE_LEVEL}, no scene`, animate: true },
+  { save: mon(7, 15), usage: usage(30), label: 'Squirtle Lv 15', animate: true },
+  { save: shinyMon(133, 20), usage: usage(30), label: 'Shiny Eevee at night', animate: true, part: 'night' },
+]
+const both = html => `<div class="pair"><div class="panel light">${html}</div><div class="panel dark">${html}</div></div>`
+const row = html => `<div style="display:flex;flex-wrap:wrap;gap:10px">${html}</div>`
+const shinySections = `<section><h2><span>✨</span> Shinies and backgrounds in the band.</h2>${both(sceneBands.map(desktopBand).join(''))}</section>
+<section><h2><span>✨</span> Scenes: day, dusk, night.</h2>${both(['day', 'dusk', 'night'].map(part => row([...new Set(Object.values(SCENE_OF))].map(n => sceneTile(n, part)).join(''))).join(''))}</section>
+<section><h2><span>✨</span> Every species, normal and shiny.</h2>${both(row(dex.species.map(shinyPair).join('')))}</section>`
+
+const extra = shinySections + '\n' + dexSections + '\n' +
   textCards
     .map(c => `<section><h2><span>${c.n}</span> ${esc(c.caption)}</h2><div class="pair"><pre class="panel light">${esc(c.text)}</pre><pre class="panel dark">${esc(c.text)}</pre></div></section>`)
     .join('\n')

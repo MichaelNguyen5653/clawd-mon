@@ -34,6 +34,7 @@ import {
   tokensToXp,
   dexView,
   EGG_ODDS,
+  SHINY_ODDS,
   rarity,
   newEntry,
   observeTurn,
@@ -378,7 +379,7 @@ describe('egg', () => {
   })
 
   test('hatch: the stored species at its hatch level, fresh compact count', async () => {
-    const r = applyCompact(egg(3000, 2, { target: 25, chosen: true, compacts: 2 }), DEX, qual, CFG)
+    const r = applyCompact(egg(3000, 2, { target: 25, chosen: true, compacts: 2 }), DEX, qual, CFG, () => 0.5)
     expect(A(r.save).phase).toBe('mon')
     expect(A(r.save).speciesId).toBe(25)
     expect(levelOf(A(r.save).xp, 'medium', DEX.growth)).toBe(5) // Pikachu BST 320
@@ -389,9 +390,54 @@ describe('egg', () => {
     expect(r.events).toContainEqual({ kind: 'hatch', speciesId: 25, rarity: 'common' })
   })
 
+  test('a hatch is shiny at 1 in 20, never before it hatches, and stays shiny as it evolves', async () => {
+    const at = (roll: number) => applyCompact(egg(6000, 2, { target: 1 }), DEX, qual, CFG, () => roll)
+    expect(A(at(SHINY_ODDS).save).shiny).toBe(false)
+    expect(at(SHINY_ODDS).events).toContainEqual({ kind: 'hatch', speciesId: 1, rarity: 'starter' })
+    const r = at(SHINY_ODDS - 0.001)
+    expect(A(r.save).shiny).toBe(true)
+    expect(r.events).toContainEqual({ kind: 'hatch', speciesId: 1, rarity: 'starter', shiny: true })
+    expect(A(applyCompact(egg(6000, 1, { target: 1 }), DEX, qual, CFG, () => 0).save).shiny).toBe(false)
+
+    const grown = withBox([hatched(1, 16, { shiny: true, compacts: 5 })], 'a1')
+    const evolved = applyCompact(grown, DEX, qual, CFG, () => 0.5).save
+    expect(A(evolved).speciesId).toBe(2)
+    expect(A(evolved).shiny).toBe(true)
+  })
+
+  test('an older save has no shinies; an egg never loads as one', async () => {
+    const { shiny: _gone, ...old } = hatched(1, 12)
+    expect(A(sanitizeSave(withBox([old as Entry], 'a1'), DEX)).shiny).toBe(false)
+    expect(A(sanitizeSave(withBox([hatched(1, 12, { shiny: true })], 'a1'), DEX)).shiny).toBe(true)
+    expect(A(sanitizeSave(withBox([eggEntry({ shiny: true })], 'a1'), DEX)).shiny).toBe(false)
+  })
+
+  test('a sync keeps the shiny, whichever side has it and whichever level wins', async () => {
+    for (const [mine, theirs] of [[true, false], [false, true]] as const) {
+      for (const [a, b] of [[8, 20], [20, 8]] as const) {
+        const one = withBox([hatched(1, a, { uid: 'x', shiny: mine })], 'a1')
+        const two = withBox([hatched(1, b, { uid: 'x', shiny: theirs })], 'a1')
+        expect(A(mergeSaves(one, two, DEX).save).shiny).toBe(true)
+        expect(A(mergeSaves(two, one, DEX).save).shiny).toBe(true)
+      }
+    }
+  })
+
+  test('box, status and dex show shinies; status says when the background unlocks', async () => {
+    const run = (s: Save, args: string) => execute(s, DEX, args, { day: DAY, rng: () => 0.5 }).text
+    const s = withBox([hatched(1, 14, { shiny: true }), hatched(25, 15, { id: 'a2' })], 'a1')
+    expect(run(s, 'box')).toMatch(/Bulbasaur Lv 14 ✨\n/)
+    expect(run(s, 'box')).toMatch(/Pikachu Lv 15$/)
+    expect(run(s, 'status')).toMatch(/Active: Bulbasaur Lv 14 ✨\./)
+    expect(run(s, 'status')).toMatch(/Background: unlocks at Lv 15\./)
+    expect(run({ ...s, activeId: 'a2' }, 'status')).not.toMatch(/Background/)
+    expect(run(s, 'dex').split('\n')[0]).toMatch(/· ✨ 1$/)
+    expect(run(withBox([hatched(25, 15)], 'a1'), 'dex')).not.toMatch(/✨/)
+  })
+
   test('hatch event and progress carry the rarity of the species', async () => {
     for (const [target, tier] of [[1, 'starter'], [25, 'common'], [63, 'uncommon'], [133, 'rare'], [150, 'legendary']] as const) {
-      const r = applyCompact(egg(6000, 2, { target }), DEX, qual, CFG)
+      const r = applyCompact(egg(6000, 2, { target }), DEX, qual, CFG, () => 0.5)
       expect(r.events).toContainEqual({ kind: 'hatch', speciesId: target, rarity: tier })
       expect(progress(r.save, DEX)).toMatchObject({ kind: 'mon', rarity: tier })
     }

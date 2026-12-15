@@ -32,6 +32,10 @@ const lvl = (to: number, level: number) => ({ to, trigger: 'level-up', level, it
 const item = (to: number, name: string) => ({ to, trigger: 'use-item', level: null, item: name })
 const trade = (to: number) => ({ to, trigger: 'trade', level: null, item: null })
 
+/** A 1x1 PNG with the palette 112233 445566, and the same one with aabbcc ddeeff (made by another encoder). */
+export const PALETTE_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAMAAAAoyzS7AAAABlBMVEURIjNEVWYg/Au6AAAACklEQVR4nGNgBAAAAwACS/Xd6gAAAABJRU5ErkJggg=='
+export const PALETTE_PNG_SHINY = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAMAAAAoyzS7AAAABlBMVEWqu8zd7v8uwnRwAAAACklEQVR4nGNgBAAAAwACS/Xd6gAAAABJRU5ErkJggg=='
+
 export const SPECIES: Species[] = [
   mon(1, 'Bulbasaur', [45, 49, 49, 65, 65, 45], 0, null, [lvl(2, 16)]),
   mon(2, 'Ivysaur', [60, 62, 63, 80, 80, 60], 1, 1, [lvl(3, 32)]),

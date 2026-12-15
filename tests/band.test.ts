@@ -2,7 +2,7 @@ import { describe, expect, mock, test, type Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { activeEntry, encodeSync, newEntry, newSave, type Entry, type Save } from '../hooks/engine'
-import { GROWTH, SPECIES } from './fixtures'
+import { GROWTH, PALETTE_PNG, PALETTE_PNG_SHINY, SPECIES } from './fixtures'
 
 const PLUGIN = 'clawd-mon'
 // A 1x1 PNG, base64.
@@ -34,7 +34,7 @@ const MESSAGES = [{ role: 'user' as const, text: 'hello', toolUses: [] }]
 type Counters = { compacts: number; compacted?: boolean; percent?: number; compactWindow?: number; compactGate?: Promise<void>; onCompactCommand?: () => void; spriteReads: string[]; toasts: string[]; saveReads: number; onSaveRead?: (n: number) => void; store: Map<string, unknown>; agents?: Array<{ id: string; name?: string; description: string; type: string; status: 'pending' | 'running' | 'waiting' | 'idle' | 'completed' | 'failed' | 'killed' }>; toolGate?: Promise<void>; toolResult?: (e: { tool: string }) => unknown }
 
 /** The engine beneath the plugin: fixed usage, the data files, a sprite, a compact that works. */
-function world(on: On, percent = 62, options: { noSprites?: boolean; noLists?: boolean } = {}): Counters {
+function world(on: On, percent = 62, options: { noSprites?: boolean; noLists?: boolean; shinyData?: boolean } = {}): Counters {
   const seen: Counters = { compacts: 0, spriteReads: [], toasts: [], saveReads: 0, store: new Map() }
   on('store.get', (_$, e) => {
     if (e.key === 'save') seen.onSaveRead?.(++seen.saveReads)
@@ -107,9 +107,11 @@ function world(on: On, percent = 62, options: { noSprites?: boolean; noLists?: b
     if (e.path.endsWith('sprite-bounds.json')) return { value: JSON.stringify(BOUNDS) }
     if (e.path.endsWith('.png')) {
       if (options.noSprites) throw new Error('no such file')
+      if (e.path.endsWith('-shiny.png')) throw new Error('no such file')
       seen.spriteReads.push(e.path)
-      return { value: { base64: PNG } }
+      return { value: { base64: options.shinyData === undefined ? PNG : PALETTE_PNG } }
     }
+    if (e.path.endsWith('shiny.json') && options.shinyData) return { value: JSON.stringify({ '1': 'aabbccddeeff' }) }
     throw new Error(`unexpected read ${e.path}`)
   })
   on('session.compact', () => {
@@ -231,6 +233,41 @@ describe('band', () => {
       const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
       await ui.press({ key: 'tab-levels' })
       expect(await ui.find({ type: 'Text', text: /Context 62% · 124K \/ 200K/ })).toBeDefined()
+      await ui.unmount()
+    }
+  })
+
+  test('a shiny is drawn in its own colours with ✨ on both surfaces; without the data it keeps the normal ones', async ($, on) => {
+    const seen = world(on, 20, { shinyData: true })
+    for (const surface of ['desktop', 'terminal'] as const) {
+      seen.store.set('save', make({ phase: 'mon', speciesId: 1, xp: 5000, shiny: true }))
+      await $.session.start({ cwd: '.', surface, isInteractive: true })
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
+      expect(await ui.find({ type: 'Text', text: /Bulbasaur Lv \d+ ✨/ })).toBeDefined()
+      const drawn = JSON.stringify(await ui.find({ type: surface === 'desktop' ? 'Svg' : 'Image' }))
+      expect(drawn).toContain(PALETTE_PNG_SHINY)
+      if (surface === 'desktop') expect(drawn).toContain('shiny')
+      await ui.unmount()
+    }
+  })
+
+  test('with no shiny data a shiny still shows, in the normal colours', async ($, on) => {
+    const seen = world(on, 20, { shinyData: false })
+    seen.store.set('save', make({ phase: 'mon', speciesId: 1, xp: 5000, shiny: true }))
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
+    expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain(PALETTE_PNG)
+    await ui.unmount()
+  })
+
+  test('the background shows from Lv 15, never on an egg', async ($, on) => {
+    const seen = world(on, 20)
+    const lv = (n: number) => GROWTH['medium-slow'][n]!
+    for (const [save, has] of [[mon(1, lv(14)), false], [mon(1, lv(15)), true], [make({}), false]] as const) {
+      seen.store.set('save', save)
+      await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
+      expect(JSON.stringify(await ui.find({ type: 'Svg' })).includes('#scene')).toBe(has)
       await ui.unmount()
     }
   })

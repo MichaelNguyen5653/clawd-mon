@@ -37,6 +37,8 @@ export type ClawdMonEntry = {
   origin: 'starter' | 'evolved' | 'milestone' | 'mastery' | 'legendary'
   /** A single-stage species already paid out its Lv 40 egg. */
   eggClaimed: boolean
+  /** Drawn in the shiny colours. Rolled as the egg hatches, so false on every egg. */
+  shiny: boolean
 }
 
 /** Counters behind the legendary goals. */

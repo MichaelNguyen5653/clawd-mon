@@ -82,7 +82,7 @@ export function textBar(fraction: number, width: number): string {
 export function titleOf(p: Progress): string {
   const star = p.legendary ? ' ★' : ''
   if (p.kind === 'egg') return `Egg Lv ${p.level}${p.targetName ? ` (${p.targetName})` : ''}${star}`
-  return `${p.name} Lv ${p.level}${star}${p.aura > 0 ? ` ${'✦'.repeat(p.aura)}` : ''}`
+  return `${p.name} Lv ${p.level}${star}${p.shiny ? ' ✨' : ''}${p.aura > 0 ? ` ${'✦'.repeat(p.aura)}` : ''}`
 }
 
 export function xpLine(p: Progress): string {
@@ -127,7 +127,7 @@ export function eventToast(ev: GameEvent, dex: Dex): string {
     case 'legend':
       return 'A legendary egg arrived ★ — /clawd-mon switch to hatch it'
     case 'hatch':
-      return `The egg hatched: ${name(ev.speciesId)} (${rarityLabel(ev.rarity)})!`
+      return `${ev.shiny ? '✨ Shiny! ' : ''}The egg hatched: ${name(ev.speciesId)} (${rarityLabel(ev.rarity)})!`
     case 'evolve':
       return `${name(ev.from)} evolved into ${name(ev.to)}!`
     case 'aura':
@@ -260,7 +260,7 @@ export function dexRowLine(r: DexRow): string {
 
 /** Header and counts line, then as many legendary rows as fit in `budget` rows (the first two always stay). */
 export function dexRows(v: DexView, budget: number): string[] {
-  const header = `Dex ${v.caught}/${v.total} · ★ ${v.legendsOwned}/${v.legendsTotal}`
+  const header = `Dex ${v.caught}/${v.total} · ★ ${v.legendsOwned}/${v.legendsTotal}${v.shinies > 0 ? ` · ✨ ${v.shinies}` : ''}`
   const counts =
     `Starters ${v.starters.n}/${v.starters.total} · Common ${v.common.n}/${v.common.total} · ` +
     `Uncommon ${v.uncommon.n}/${v.uncommon.total} · Rare ${v.rare.n}/${v.rare.total}`
@@ -638,6 +638,127 @@ export function crackOverlay(bounds: Box | null | undefined, stage: number): str
     .join('')
 }
 
+// ---------- shiny ----------
+
+function crc32(bytes: Uint8Array): number {
+  let c = ~0
+  for (const b of bytes) {
+    c ^= b
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0)
+  }
+  return ~c >>> 0
+}
+
+/** The PNG (base64) with its palette replaced by `palette` (hex, in index order); as it was when the two do not fit. */
+export function recolourPng(base64: string, palette: string): string {
+  const png = Uint8Array.from(atob(base64), ch => ch.charCodeAt(0))
+  const view = new DataView(png.buffer)
+  // Chunks: 4 bytes length, 4 bytes type, the data, 4 bytes checksum of type and data.
+  for (let at = 8; at + 12 <= png.length; at += 12 + view.getUint32(at)) {
+    if (String.fromCharCode(...png.subarray(at + 4, at + 8)) !== 'PLTE') continue
+    const length = view.getUint32(at)
+    if (palette.length !== length * 2 || !/^[0-9a-f]*$/.test(palette)) return base64
+    for (let i = 0; i < length; i++) png[at + 8 + i] = parseInt(palette.slice(i * 2, i * 2 + 2), 16)
+    view.setUint32(at + 8 + length, crc32(png.subarray(at + 4, at + 8 + length)))
+    return btoa(Array.from(png, b => String.fromCharCode(b)).join(''))
+  }
+  return base64
+}
+
+const SHINY_STARS = 5
+
+/** A shiny's ring of gold stars: it opens one star after another, then rests. */
+function shinyLayer([vx, vy, side]: [number, number, number, number], animate: boolean): string {
+  let out = ''
+  for (let i = 0; i < SHINY_STARS; i++) {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / SHINY_STARS
+    const star = particleShape('star', vx + side / 2 + Math.cos(a) * side * 0.38, vy + side / 2 + Math.sin(a) * side * 0.38, side * 0.11, GOLD)
+    out += `<g${animate ? ` class="shiny" style="animation-delay:${r1(i * 0.12)}s"` : ''}>${star}</g>`
+  }
+  return out
+}
+
+const SHINY_CSS =
+  '.shiny{animation:shiny 4s ease-in-out infinite both}' +
+  '@keyframes shiny{0%,40%,100%{opacity:0}12%,24%{opacity:1}}' +
+  '@media (prefers-reduced-motion: reduce){.shiny{animation:none}}'
+
+// ---------- background scenes ----------
+
+export type DayPart = 'day' | 'dusk' | 'night'
+export type SceneName = 'meadow' | 'sea' | 'volcano' | 'cave' | 'storm' | 'swamp' | 'snow' | 'cosmos'
+
+/** The scene each type stands in (the first type picks). */
+export const SCENE_OF: Record<string, SceneName> = {
+  grass: 'meadow', bug: 'meadow', normal: 'meadow', fairy: 'meadow', flying: 'meadow',
+  water: 'sea', fire: 'volcano', electric: 'storm', ice: 'snow',
+  rock: 'cave', ground: 'cave', fighting: 'cave', steel: 'cave',
+  poison: 'swamp', ghost: 'swamp', psychic: 'cosmos', dragon: 'cosmos',
+}
+
+/** The part of the day at a local hour: dusk covers dawn too. */
+export function dayPart(hour: number): DayPart {
+  if (hour >= 20 || hour < 5) return 'night'
+  return hour >= 17 || hour < 7 ? 'dusk' : 'day'
+}
+
+type Spot = readonly [number, number]
+const rect = (x: number, y: number, w: number, h: number, fill: string, opacity?: number) =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"${opacity !== undefined ? ` opacity="${opacity}"` : ''}/>`
+const rects = (at: readonly Spot[], w: number, h: number, fill: string, opacity?: number) =>
+  at.map(([x, y]) => rect(x, y, w, h, fill, opacity)).join('')
+
+const STARS = rects([[4, 4], [11, 9], [19, 3], [27, 7], [35, 4], [33, 13], [7, 15]], 1, 1, '#FFFFFF', 0.8)
+const SKY: Record<DayPart, string> = {
+  day: rect(0, 0, 40, 12, '#8FD0F5') + rect(0, 12, 40, 18, '#C3E8FA') + rect(31, 3, 5, 5, '#FFF3B0') + rect(5, 6, 9, 2, '#FFFFFF', 0.8) + rect(7, 4, 5, 2, '#FFFFFF', 0.8),
+  dusk: rect(0, 0, 40, 12, '#E98A6B') + rect(0, 12, 40, 18, '#F6C48A') + rect(29, 10, 6, 6, '#FFE2A0'),
+  night: rect(0, 0, 40, 12, '#1C2550') + rect(0, 12, 40, 18, '#33407A') + STARS + rect(31, 4, 4, 4, '#F4EFC8'),
+}
+/** Over the ground of an outdoor scene. */
+const LIGHT: Record<DayPart, string> = {
+  day: '',
+  dusk: rect(0, 0, 40, 40, '#FF7A3A', 0.12),
+  night: rect(0, 18, 40, 22, '#0A1040', 0.45),
+}
+
+/** Each scene on a 40 x 40 grid of whole pixels. */
+const SCENES: Record<SceneName, (part: DayPart) => string> = {
+  meadow: part =>
+    SKY[part] + rect(0, 22, 13, 8, '#5AA84F') + rect(9, 20, 16, 10, '#4C9A45') + rect(24, 23, 16, 7, '#5AA84F') + rect(0, 28, 40, 12, '#7CC45F') +
+    rects([[3, 31], [12, 36], [30, 33], [36, 37], [20, 38]], 1, 2, '#4C9A45') + rects([[7, 34], [34, 30]], 2, 1, '#FFFFFF') + rect(26, 37, 2, 1, '#F5C542') + LIGHT[part],
+  // Pale water: most of the Pokémon here are blue.
+  sea: part =>
+    SKY[part] + rect(0, 21, 40, 19, '#A6E3DC') + rect(0, 21, 40, 2, '#E2F8F3') + rects([[3, 26], [22, 25], [31, 30], [10, 33]], 6, 1, '#E2F8F3') +
+    rect(0, 35, 40, 5, '#EBD9A0') + rects([[6, 37], [30, 38]], 2, 1, '#D3BC78') + LIGHT[part],
+  volcano: () =>
+    rect(0, 0, 40, 12, '#4A1F2B') + rect(0, 12, 40, 18, '#7A2C2A') + rect(12, 12, 16, 18, '#38181F') + rect(8, 18, 24, 12, '#38181F') + rect(4, 24, 32, 6, '#38181F') +
+    rect(16, 10, 8, 3, '#FF8A2A') + rect(18, 13, 2, 9, '#FF6A1A') + rect(0, 29, 40, 11, '#2B1218') + rects([[2, 33], [16, 36], [28, 32]], 8, 1, '#FF6A1A') + rects([[7, 7], [28, 5], [33, 12]], 1, 1, '#FFB347'),
+  cave: () =>
+    rect(0, 0, 40, 40, '#4D4238') + rects([[2, 0], [10, 0], [21, 0], [33, 0]], 4, 6, '#2F2822') + rects([[3, 6], [22, 6], [34, 6]], 2, 4, '#2F2822') + rect(8, 12, 24, 16, '#3A3129') +
+    rect(0, 29, 40, 11, '#7A6652') + rects([[4, 32], [19, 36], [31, 33]], 4, 2, '#5F4F40') + rects([[6, 14], [33, 18]], 1, 2, '#9FE0E8'),
+  storm: () =>
+    rect(0, 0, 40, 30, '#2C3350') + rect(2, 3, 16, 5, '#49527A') + rect(20, 5, 17, 5, '#49527A') + rect(7, 1, 8, 3, '#5A648E') + '<path d="M30 10h3l-3 6h4l-7 10 2-8h-3z" fill="#FFE14A"/>' +
+    rect(0, 28, 40, 12, '#6B6F5A') + rect(0, 28, 40, 1, '#8B8F76') + rects([[4, 12], [10, 17], [16, 12], [36, 19]], 1, 3, '#8FA4D8', 0.7),
+  swamp: () =>
+    rect(0, 0, 40, 30, '#251F3D') + STARS + rect(30, 4, 5, 5, '#D9D2F0') + rect(5, 8, 2, 20, '#17132A') + rect(2, 12, 8, 1, '#17132A') + rect(33, 14, 2, 14, '#17132A') + rect(30, 17, 8, 1, '#17132A') +
+    rect(0, 27, 40, 13, '#3D3560') + rects([[2, 30], [14, 34], [26, 31]], 10, 1, '#7B5FB8', 0.8) + rects([[18, 29], [34, 35]], 2, 2, '#B45CE6', 0.7),
+  snow: () =>
+    rect(0, 0, 40, 16, '#A9CDEA') + rect(0, 16, 40, 12, '#CFE5F5') + rect(4, 18, 12, 12, '#8FB6D8') + rect(7, 14, 6, 4, '#FFFFFF') + rect(24, 20, 12, 10, '#8FB6D8') + rect(27, 17, 6, 3, '#FFFFFF') +
+    rect(0, 28, 40, 12, '#F2F9FF') + rects([[3, 5], [12, 9], [20, 4], [29, 8], [36, 13], [17, 15]], 1, 1, '#FFFFFF') + rects([[5, 34], [24, 32]], 7, 1, '#CFE5F5'),
+  cosmos: () =>
+    rect(0, 0, 40, 40, '#1D1440') + rect(0, 14, 40, 8, '#38246B', 0.8) + rect(0, 18, 40, 5, '#5A3490', 0.7) + STARS + rects([[14, 20], [25, 27], [3, 25], [37, 21]], 1, 1, '#FFD0F0') +
+    rect(5, 30, 30, 4, '#4B3A8C') + rect(9, 34, 22, 2, '#342868'),
+}
+
+/** The scene for these types, filling the sprite's viewBox with rounded corners. */
+function sceneLayer(types: readonly string[], part: DayPart, [vx, vy, side]: [number, number, number, number]): string {
+  return (
+    `<clipPath id="scene"><rect width="40" height="40" rx="4"/></clipPath>` +
+    `<svg x="${vx}" y="${vy}" width="${side}" height="${side}" viewBox="0 0 40 40" shape-rendering="crispEdges">` +
+    `<g clip-path="url(#scene)">${SCENES[SCENE_OF[types[0] ?? ''] ?? 'meadow'](part)}</g></svg>`
+  )
+}
+
 export type SpriteArgs = {
   base64: string
   bounds?: Box | null
@@ -654,9 +775,13 @@ export type SpriteArgs = {
   types?: readonly string[]
   /** A hatched Pokémon's rarity and level extras, drawn with the aura (see auraOverlay). */
   owner?: AuraOwner
+  /** Adds the shiny's ring of stars; the colours come with the PNG (see recolourPng). */
+  shiny?: boolean
+  /** Puts the scene of the first type behind it, at this part of the day. */
+  scene?: DayPart | null
 }
 
-/** The sprite as an SVG: the PNG cropped by viewBox to its content, crisp, with egg cracks and any aura. */
+/** The sprite as an SVG: the PNG cropped by viewBox to its content, crisp, with egg cracks, any aura and scene. */
 export function spriteSvg({
   base64,
   bounds,
@@ -667,8 +792,11 @@ export function spriteSvg({
   aura = 0,
   types = [],
   owner,
+  shiny = false,
+  scene = null,
 }: SpriteArgs): string {
-  const [vx, vy, vw, vh] = spriteViewBox(bounds)
+  const box = spriteViewBox(bounds)
+  const [vx, vy, vw, vh] = box
   const glow = auraOverlay(bounds, aura, types, animate, owner)
   const shine = owner?.rarity === 'rare' && animate ? shineSweep(base64, [vx, vy, vw, vh]) : ''
   const css = animate
@@ -678,12 +806,13 @@ export function spriteSvg({
     : ''
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${vx} ${vy} ${vw} ${vh}">` +
-    `<style>${css}${glow.css}</style>` +
+    `<style>${css}${glow.css}${shiny && animate ? SHINY_CSS : ''}</style>` +
+    (scene ? sceneLayer(types, scene, box) : '') +
     (silhouette
       ? '<filter id="sil"><feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/></filter>'
       : '') +
     glow.under +
     `<g class="bob"><image href="data:image/png;base64,${base64}" x="0" y="0" width="${CANVAS_PX}" height="${CANVAS_PX}" style="image-rendering:pixelated"${silhouette ? ' filter="url(#sil)"' : ''}/>` +
-    `${crackOverlay(bounds, crack)}${shine}</g>${glow.over}</svg>`
+    `${crackOverlay(bounds, crack)}${shine}</g>${glow.over}${shiny ? shinyLayer(box, animate) : ''}</svg>`
   )
 }

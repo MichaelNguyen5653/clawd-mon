@@ -107,6 +107,25 @@ Every Pokémon, from hatch:
 | Rare | white shine sweeping across the sprite + blue sparkle |
 | Legendary | 5 rainbow glints twinkling round it |
 
+## Shinies
+
+1 in 20 hatches is shiny. Rolled as the egg hatches, so an unhatched egg never tells. Official shiny colours, gold stars round the sprite (desktop), `✨` after the level, `✨ Shiny!` in the hatch toast, `✨ n` in the dex header. Stays shiny through evolution and sync.
+
+## Backgrounds
+
+From Lv 15 the sprite stands in a scene picked by its first type (desktop). Meadow and Sea follow your clock: dusk 05-07 and 17-20, night 20-05.
+
+| Scene | Types |
+|---|---|
+| Meadow | grass, bug, normal, fairy, flying |
+| Sea | water |
+| Volcano | fire |
+| Cave | rock, ground, fighting, steel |
+| Storm | electric |
+| Swamp | poison, ghost |
+| Snow | ice |
+| Cosmos | psychic, dragon |
+
 ## Band tabs
 
 Two tabs at the start of the title row (selected bright, other dim). Actions is the default each session.
@@ -173,6 +192,7 @@ Plugin options (`/config`):
 ## Dev
 
 ```bash
+node tools/shiny-palettes.mjs <folder of PokeAPI shiny PNGs>   # writes data/shiny.json (committed)
 node tools/sprite-bounds.mjs   # writes data/sprite-bounds.json (content box per sprite; committed)
 node tools/preview.mjs         # writes preview/review.html (gitignored): band in many states, light + dark
 ```
@@ -184,10 +204,10 @@ Preview uses the real engine, view helpers, data and sprites. Plain Node 22.18+ 
 ```
 hooks/engine.ts      pure rules (tested)
 hooks/view.ts        pure text + SVG helpers (tested)
-tools/               sprite-bounds.mjs, preview.mjs
+tools/               sprite-bounds.mjs, shiny-palettes.mjs, preview.mjs
 hooks/register.tsx   hooks + band
-data/                pokedex.json, growth.json, sprite-bounds.json
-assets/sprites/      <id>.png, egg.png
+data/                pokedex.json, growth.json, sprite-bounds.json, shiny.json
+assets/sprites/      <id>.png, egg.png, 59-shiny.png
 tests/               claude plugin test .
 ```
 

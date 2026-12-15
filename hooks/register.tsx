@@ -42,6 +42,7 @@ import {
   overview,
   progress,
   recommendation,
+  SCENE_LEVEL,
   sanitizeSave,
   ensureTarget,
   type CompactTrigger,
@@ -62,6 +63,8 @@ import {
   dexRows,
   hintRows,
   pageSlice,
+  dayPart,
+  recolourPng,
   wrappedRows,
   milestoneLine,
   contextColor,
@@ -158,6 +161,33 @@ async function loadSprite($: EngineInterface, key: number | 'egg'): Promise<stri
   }
   sprites.set(name, base64)
   return base64
+}
+
+let palettesPromise: Promise<Record<string, string>> | null = null
+const shinySprites = new Map<number, string>()
+
+/** The shiny's PNG: its own picture where there is one, else the normal one in the shiny palette. */
+async function loadShiny($: EngineInterface, id: number): Promise<string | null> {
+  const cached = shinySprites.get(id)
+  if (cached !== undefined) return cached
+  const normal = await loadSprite($, id)
+  if (normal === null) return null
+  palettesPromise ??= $.fs
+    .read(`${$.plugin.root}/data/shiny.json`)
+    .then(text => JSON.parse(text) as Record<string, string>)
+    .catch(() => ({}) as Record<string, string>)
+  const palette = (await palettesPromise)[String(id)]
+  let shiny = normal
+  try {
+    shiny =
+      palette !== undefined
+        ? recolourPng(normal, palette)
+        : (await $.fs.read(`${$.plugin.root}/assets/sprites/${id}-shiny.png`, { as: 'bytes' })).base64
+  } catch {
+    // No usable shiny data: the normal colours stand.
+  }
+  shinySprites.set(id, shiny)
+  return shiny
 }
 
 async function prefersReducedMotion($: EngineInterface): Promise<boolean> {
@@ -751,8 +781,10 @@ export const register: Register = (on, options) => {
       cfg,
     )
     const spriteKey = p.kind === 'egg' ? 'egg' : p.id
-    const sprite = await loadSprite($, spriteKey)
-    const bounds = (await loadBounds($))[String(spriteKey)]
+    const isShiny = p.kind === 'mon' && p.shiny
+    const sprite = isShiny ? await loadShiny($, p.id) : await loadSprite($, spriteKey)
+    const allBounds = await loadBounds($)
+    const bounds = (isShiny ? allBounds[`${spriteKey}-shiny`] : undefined) ?? allBounds[String(spriteKey)]
 
     const title = titleOf(p)
     const xp = xpLine(p)
@@ -895,7 +927,6 @@ export const register: Register = (on, options) => {
       </Box>
     )
     const legendSprites = await Promise.all(shownLegends.map(r => loadSprite($, r.id)))
-    const boundsAll = await loadBounds($)
     return (
       <Box flexDirection="row" alignItems="center" gap={2} width="100%">
         {sprite && 'Svg' in table ? (
@@ -909,6 +940,8 @@ export const register: Register = (on, options) => {
               aura: p.kind === 'mon' ? p.aura : 0,
               types: p.kind === 'mon' ? p.types : [],
               owner: p.kind === 'mon' ? { rarity: p.rarity, extras: p.extras } : undefined,
+              shiny: isShiny,
+              scene: p.kind === 'mon' && p.level >= SCENE_LEVEL ? dayPart(new Date(await $.clock.now()).getHours()) : null,
             })}
             alt={title}
             width={SPRITE_PX}
@@ -941,7 +974,7 @@ export const register: Register = (on, options) => {
                   <Box key={`legend-${r.id}`} flexDirection="row" alignItems="center" gap={2} width="100%">
                     {b64 && 'Svg' in table ? (
                       <table.Svg
-                        source={spriteSvg({ base64: b64, bounds: boundsAll[String(r.id)], size: 48, animate: false, silhouette: !r.earned })}
+                        source={spriteSvg({ base64: b64, bounds: allBounds[String(r.id)], size: 48, animate: false, silhouette: !r.earned })}
                         alt={r.earned ? r.name : 'Unknown legendary'}
                         width={48}
                         height={48}

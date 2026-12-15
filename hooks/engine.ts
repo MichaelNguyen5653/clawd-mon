@@ -59,7 +59,7 @@ export type Save = ClawdMonSave
 export type GameEvent =
   | { kind: 'levelup'; level: number }
   | { kind: 'crack'; stage: number }
-  | { kind: 'hatch'; speciesId: number; rarity: Rarity }
+  | { kind: 'hatch'; speciesId: number; rarity: Rarity; shiny?: true }
   | { kind: 'evolve'; from: number; to: number }
   | { kind: 'egg'; origin: 'evolved' | 'milestone' | 'mastery' }
   | { kind: 'legend'; id: number }
@@ -121,6 +121,10 @@ const HISTORY_DAYS = 14
 const GROWTH_SAMPLES = 5
 const PROJECT_TURNS = 3
 const MAX_LEVEL = 100
+/** The chance a hatching egg is shiny. */
+export const SHINY_ODDS = 1 / 20
+/** The level from which a Pokémon stands in its type's scene. */
+export const SCENE_LEVEL = 15
 /** Released uids a save remembers, so a sync does not bring them back. */
 const RELEASED_KEPT = 500
 
@@ -147,6 +151,7 @@ export function newEntry(id: string, origin: Entry['origin'], target: number | n
     branch: null,
     origin,
     eggClaimed: false,
+    shiny: false,
   }
 }
 
@@ -218,6 +223,7 @@ function readEntry(raw: unknown, dex: Dex, fallbackId: string): Entry | null {
     branch: id(raw.branch),
     origin,
     eggClaimed: raw.eggClaimed === true,
+    shiny: raw.shiny === true && raw.phase === 'mon',
   }
   if (entry.target !== null && !find(dex, entry.target)) entry.target = null
   if (entry.target === null || entry.phase === 'mon') entry.chosen = false
@@ -701,10 +707,11 @@ export function applyCompact(
           xp: dex.growth[sp.growthRate][hatchLevel(sp)] ?? 0,
           compacts: 0,
           branch: null,
+          shiny: rng() < SHINY_ODDS,
         }
         hatched = 1
         newDex.push(sp.id)
-        events.push({ kind: 'hatch', speciesId: sp.id, rarity: rarity(dex, sp) })
+        events.push({ kind: 'hatch', speciesId: sp.id, rarity: rarity(dex, sp), ...(entry.shiny ? { shiny: true as const } : {}) })
       } else {
         entry.eggStage = (entry.eggStage + 1) as 1 | 2
         events.push({ kind: 'crack', stage: entry.eggStage })
@@ -887,10 +894,10 @@ export function mergeSaves(local: Save, remote: Save, dex: Dex): { save: Save; s
     }
     if (mineWins) {
       kept += 1
-      box.push(m)
+      box.push({ ...m, shiny: m.shiny || t.shiny })
     } else {
       replaced += 1
-      box.push({ ...t, id: m.id })
+      box.push({ ...t, id: m.id, shiny: m.shiny || t.shiny })
     }
   }
   let added = 0
@@ -1046,6 +1053,7 @@ export type Progress =
       types: string[]
       /** Shooting stars and twinkles earned by level (see auraExtras). */
       extras: { shooting: number; twinkle: number }
+      shiny: boolean
     }
 
 function entryProgress(entry: Entry, pending: number, dex: Dex): Progress {
@@ -1090,6 +1098,7 @@ function entryProgress(entry: Entry, pending: number, dex: Dex): Progress {
     aura: auraTier(entry, dex),
     types: sp.types,
     extras: auraExtras(level),
+    shiny: entry.shiny,
   }
 }
 
@@ -1123,6 +1132,8 @@ export type DexView = {
   total: number
   legendsOwned: number
   legendsTotal: number
+  /** Shinies in the box. */
+  shinies: number
   /** Species ids 1-9 caught, of all of them. */
   starters: { n: number; total: number }
   /** Non-starter, non-legendary species caught by tier (see `rarity`), of all of them. */
@@ -1173,6 +1184,7 @@ export function dexView(save: Save, dex: Dex, cfg: Pick<Config, 'dangerPercent'>
     total: dex.species.length,
     legendsOwned: [...BIRDS, MEWTWO, MEW].filter(has).length,
     legendsTotal: has(MEW) ? 5 : 4,
+    shinies: save.box.filter(e => e.shiny).length,
     rows,
   }
 }
@@ -1185,7 +1197,7 @@ export function dexCounts(v: DexView): string {
 }
 
 export function dexHeader(v: DexView): string {
-  return `Dex ${v.caught}/${v.total} · ★ ${v.legendsOwned}/${v.legendsTotal}`
+  return `Dex ${v.caught}/${v.total} · ★ ${v.legendsOwned}/${v.legendsTotal}${v.shinies > 0 ? ` · ✨ ${v.shinies}` : ''}`
 }
 
 /** The dex as plain rows (header first), for chat and the terminal. */
@@ -1287,7 +1299,7 @@ function entryLabel(entry: Entry, dex: Dex): string {
   const p = entryProgress(entry, 0, dex)
   const star = p.legendary ? ' ★' : ''
   if (p.kind === 'egg') return `Egg Lv ${p.level}${p.targetName ? ` (${p.targetName})` : ''}${star}`
-  return `${p.name} Lv ${p.level}${star}`
+  return `${p.name} Lv ${p.level}${star}${p.shiny ? ' ✨' : ''}`
 }
 
 /** The box as text: number, active marker, label. */
@@ -1315,6 +1327,7 @@ function statusText(save: Save, dex: Dex, day: string): string {
     }
     const auraNext = auraNextLevel(entry, dex)
     lines.push(`Aura: ${p.aura > 0 ? '✦'.repeat(p.aura) : 'none'}${auraNext !== null ? `; grows at Lv ${auraNext}` : ''}.`)
+    if (p.level < SCENE_LEVEL) lines.push(`Background: unlocks at Lv ${SCENE_LEVEL}.`)
   }
   lines.push(`Pending ${Math.floor(p.pending)} XP; compact to apply it.`)
   lines.push(`Box: ${save.box.length}. Next egg: ${save.milestone}/${MILESTONE_COMPACTS} counted compacts.`)
