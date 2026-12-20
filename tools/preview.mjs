@@ -25,13 +25,17 @@ import {
 } from '../hooks/engine.ts'
 import {
   AMBER,
-  COMPACT_HINT,
   GREEN,
   TRACK,
   RARITY_COLOR,
   adviceLine,
   actionsRows,
   activityLabel,
+  agentsLabel,
+  auraColor,
+  auraMarks,
+  evolveLine,
+  nameOf,
   dexRows,
   eventToast,
   hintRows,
@@ -45,7 +49,9 @@ import {
   spriteSvg,
   textBar,
   titleOf,
-  xpLine,
+  xpBarSvg,
+  xpNumbers,
+  XP_BAR_PX,
 } from '../hooks/view.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -89,8 +95,10 @@ function mon(id, level, { compacts = 0, pending = 0, fraction = 0.35, milestone 
 
 // Sample session numbers, like the example in the brief.
 const TOOLS = { available: 275, mcp: 13, usedNames: Array.from({ length: 13 }, (_, i) => `tool${i}`), calls: 41, seeded: true }
-const AGENTS = { running: 0, total: 0 }
-const stats = u => statsLine(u, TOOLS, AGENTS)
+const stats = u => statsLine(u, TOOLS)
+const IDLE = { doing: {}, busy: false, task: null, tasks: {} }
+const LIVE = new Set(['pending', 'running', 'waiting', 'idle'])
+const agentsOf = list => agentsLabel({ running: list.filter(a => LIVE.has(a.status)).length, total: list.length, list })
 
 const usage = (percent, window = 1_000_000) => ({ tokens: Math.round((percent / 100) * window), window, percent })
 
@@ -118,8 +126,8 @@ function view(save, u) {
 /** The shiny's PNG, as register.tsx makes it. */
 const shinyPng = key => (shinyPalettes[key] ? recolourPng(png(String(key)), shinyPalettes[key]) : png(`${key}-shiny`))
 
-/** One desktop band, laid out like register.tsx draws it. */
-function desktopBand({ save, usage: u, label, hint = false, tab = 'levels', activity = null, agents = [], animate = false, part = 'day' }) {
+/** One desktop band, laid out like register.tsx draws it: name plate left, agents right. */
+function desktopBand({ save, usage: u, label, hint = false, activity = null, agents = [], animate = false, part = 'day' }) {
   const { p, rec, key: plainKey } = view(save, u)
   const isShiny = p.kind === 'mon' && p.shiny
   const key = isShiny && !shinyPalettes[plainKey] ? `${plainKey}-shiny` : plainKey
@@ -140,61 +148,58 @@ function desktopBand({ save, usage: u, label, hint = false, tab = 'levels', acti
     : ''
   const color = contextColor(u?.percent, cfg)
   const advice = adviceLine(rec, u, cfg)
-  const bar = (fraction, fill) =>
-    `<div class="bar"><i style="width:${Math.round(Math.max(0, Math.min(1, fraction)) * 100)}%;background:${fill}"></i></div>`
-  const isActions = tab === 'actions'
   const milestone = milestoneLine(overview(save))
-  const ctxPercent = u?.percent !== undefined ? `${u.percent}%` : '—'
-  const actionRows = isActions && activity ? actionsRows(activity, agents, 3, 72) : []
+  const aura = auraMarks(p)
+  const evolve = evolveLine(p)
+  const rows = hint
+    ? [...hintRows(cfg, 99).map(r => `<div class="sub">${esc(r)}</div>`), '<div><button>Cancel</button></div>']
+    : [
+        ...actionsRows(activity ?? IDLE, agents, 3, 72).map((r, i) => `<div class="sub"${i === 0 ? ' style="opacity:1"' : ''}>${esc(r)}</div>`),
+        `<div class="sub" style="color:${color};opacity:1">${esc(stats(u))}</div>`,
+      ]
   return `<div class="band">
   <div class="spr">${svg}</div>
-  <div class="info">
+  <div class="plate">
     ${label ? `<div class="lbl">${esc(label)}</div>` : ''}
-    <div class="trow"><button class="tab${isActions ? ' active' : ''}" style="opacity:${isActions ? '1' : '.5'}">Actions</button><button class="tab${!isActions ? ' active' : ''}" style="opacity:${!isActions ? '1' : '.5'}">Levels</button><span class="title">${esc(titleOf(p))}</span>${p.kind === 'mon' ? `<span class="rarity" style="background:${RARITY_COLOR[p.rarity]};color:#fff">${esc(` ${rarityLabel(p.rarity)} `)}</span>` : ''}${isActions ? `<span class="sub" style="color:${color}">${esc(ctxPercent)}</span>` : ''}<button class="hintbtn">!hint</button><span class="sub">${isActions ? '' : esc(milestone)}</span><button class="dexbtn" style="opacity:.55">dex</button></div>
-    ${isActions
-      ? actionRows.map(r => `<div class="sub">${esc(r)}</div>`).join('')
-      : `${bar(p.fraction, GREEN)}
-    <div class="sub">${esc(`${xpLine(p)} · ${pendingLine(p)}`)}</div>
-    ${bar((u?.percent ?? 0) / 100, color)}
-    <div class="sub" style="color:${color}">${esc(stats(u))}</div>`
-    }
+    <div class="prow"><span class="trow"><span class="title">${esc(nameOf(p))}</span>${aura ? `<b style="color:${auraColor(p)}">${aura}</b>` : ''}${p.kind === 'mon' ? `<span class="rarity" style="background:${RARITY_COLOR[p.rarity]};color:#fff">${esc(rarityLabel(p.rarity))}</span>` : ''}</span><span class="title">Lv ${p.level}</span></div>
+    ${xpBarSvg(p.fraction)}
+    <div class="prow"><span class="sub">${esc(pendingLine(p))}</span><b class="num">${esc(xpNumbers(p))}</b></div>
+    ${evolve ? `<div class="sub">${esc(evolve)}</div>` : ''}
+  </div>
+  <div class="info">
+    <div class="trow"><b class="grow">${esc(agentsOf(agents))}</b><span class="sub">${esc(milestone)}</span><button class="hintbtn"${hint ? ' style="opacity:1"' : ''}>!hint</button><button class="dexbtn">dex</button><button class="x">×</button></div>
+    ${rows.join('\n    ')}
     ${advice ? `<div class="advice">${esc(advice)}</div>` : ''}
   </div>
-  <div class="btns"><span class="sub" style="${rec.recommend ? `color:${AMBER};font-weight:600;opacity:1` : ''}">${esc(COMPACT_HINT)}</span><button class="x">×</button></div>
-</div>${hint ? `<div class="help">${hintRows(cfg, 99).map(r => `<div>${esc(r)}</div>`).join('')}<button>Cancel</button></div>` : ''}`
+</div>`
 }
 
-/** The terminal rows for a band: text only, the sprite is a kitty-protocol Image there. */
-function terminalBand({ save, usage: u, hint = false, maxRows = 12, tab = 'levels', activity = null, agents = [] }) {
+/** The terminal rows for a band: text only, the sprite is a kitty-protocol Image there. Plate left, agents right. */
+function terminalBand({ save, usage: u, hint = false, maxRows = 12, activity = null, agents = [] }) {
   const { p, rec } = view(save, u)
-  const pad = ' '.repeat(10)
+  const W = 32
+  const pad = (left, right) => `${left}${' '.repeat(Math.max(1, W - left.length - right.length))}${right}`.slice(0, W).padEnd(W)
   const advice = adviceLine(rec, u, cfg)
+  const aura = auraMarks(p)
   const rarityText = p.kind === 'mon' ? ` [${rarityLabel(p.rarity)}]` : ''
-  const isActions = tab === 'actions'
-  const ctxPercent = u?.percent !== undefined ? `${u.percent}%` : '—'
-  const milestone = milestoneLine(overview(save))
-  const actionRows = isActions && activity ? actionsRows(activity, agents, 3, 72) : []
+  const plate = [
+    pad(`${nameOf(p)}${aura ? ` ${aura}` : ''}${rarityText}`, `Lv ${p.level}`),
+    ` XP ${textBar(p.fraction, 24)} `,
+    pad(pendingLine(p), xpNumbers(p)),
+    evolveLine(p).slice(0, W).padEnd(W),
+  ]
+  const budget = Math.max(1, maxRows - (advice ? 3 : 2))
+  const right = [
+    `${agentsOf(agents)}   ${milestoneLine(overview(save))} !hint dex ×`,
+    ...(hint
+      ? [...hintRows(cfg, budget).map(r => (r.length > 80 ? `${r.slice(0, 79)}…` : r)), '[ Cancel ]']
+      : [...actionsRows(activity ?? IDLE, agents, 3, 72), stats(u)]),
+    ...(advice ? [advice] : []),
+  ]
+  const art = ['┌────────┐', '│ sprite │', '│  8x4   │', '└────────┘']
   const rows = []
-  // First row: sprite, tabs, title, rarity, context/milestone, buttons
-  const titleLine = `${titleOf(p)}${rarityText} ${isActions ? ctxPercent : ''} !hint dex ${COMPACT_HINT} ×`
-  rows.push(`┌────────┐  Actions Levels  ${titleLine}`.slice(0, 100))
-  if (isActions && activity) {
-    // Actions tab: show action rows
-    rows.push(`│ sprite │  ${actionRows[0] || 'Idle'}`)
-    if (actionRows[1]) rows.push(`│  8x4   │  ${actionRows[1]}`)
-    if (actionRows[2]) rows.push(`└────────┘  ${actionRows[2]}`)
-    if (!actionRows[2]) rows.push(`└────────┘`)
-  } else {
-    // Levels tab: show XP and context bars
-    rows.push(`│ sprite │  ${textBar(p.fraction, 20)} ${xpLine(p)}`)
-    rows.push(`│  8x4   │  ${pendingLine(p)}`)
-    rows.push(`└────────┘  ${textBar((u?.percent ?? 0) / 100, 20)} ${stats(u)}`)
-  }
-  if (advice) rows.push(`${pad}${advice}`)
-  if (hint) {
-    const budget = Math.max(1, maxRows - (advice ? 5 : 4) - 1)
-    for (const r of hintRows(cfg, budget)) rows.push(r.length > 110 ? `${r.slice(0, 109)}…` : r)
-    rows.push('[ Cancel ]')
+  for (let i = 0; i < Math.max(4, right.length); i++) {
+    rows.push(`${art[i] ?? ' '.repeat(10)}  ${plate[i] ?? ' '.repeat(W)}  ${right[i] ?? ''}`.trimEnd())
   }
   return rows.join('\n')
 }
@@ -251,7 +256,7 @@ SCENARIOS.push(
   },
 )
 
-// Actions tab scenarios
+// Agents column scenarios
 const actionAgentList = [
   { id: 'ag1', name: 'researcher', type: 'agent', description: 'Gathering context', status: 'running' },
   { id: 'ag2', name: 'tester', type: 'agent', description: 'update rarity tests', status: 'running' },
@@ -268,27 +273,25 @@ const actionAgentList5 = [
 SCENARIOS.push(
   {
     n: 's',
-    caption: 'Actions tab, idle: no tasks running.',
-    bands: [{ save: mon(1, 12, { milestone: 3 }), usage: usage(30, 200_000), tab: 'actions', activity: { doing: {}, busy: false, task: null, tasks: {} }, agents: [] }],
+    caption: 'Agents column, idle: no tasks running.',
+    bands: [{ save: mon(1, 12, { milestone: 3 }), usage: usage(30, 200_000), activity: { doing: {}, busy: false, task: null, tasks: {} }, agents: [] }],
   },
   {
     n: 't',
-    caption: 'Actions tab, main gathering context: shows current action and context percent.',
+    caption: 'Agents column, main gathering context: the current action, with the context numbers under it.',
     bands: [{
       save: mon(2, 22, { compacts: 3, pending: 620 }),
       usage: usage(62, 200_000),
-      tab: 'actions',
       activity: { doing: { '': { callId: 'c1', tool: 'Read' } }, busy: true, task: null, tasks: {} },
       agents: []
     }],
   },
   {
     n: 'u',
-    caption: 'Actions tab, 3 agents: researcher gathering context, tester editing with skill, idle teammate.',
+    caption: 'Agents column, 3 agents: researcher gathering context, tester editing with skill, idle teammate.',
     bands: [{
       save: mon(2, 22, { compacts: 3, pending: 620 }),
       usage: usage(45, 200_000),
-      tab: 'actions',
       activity: {
         doing: {
           '': { callId: 'c1', tool: 'Read' },
@@ -304,11 +307,10 @@ SCENARIOS.push(
   },
   {
     n: 'v',
-    caption: 'Actions tab, 5 agents: overflow shows (+N more) on the last row.',
+    caption: 'Agents column, 5 agents: overflow shows (+N more) on the last row.',
     bands: [{
       save: mon(3, 40, { compacts: 14, pending: 90 }),
       usage: usage(28, 200_000),
-      tab: 'actions',
       activity: {
         doing: {
           '': { callId: 'c0', tool: 'Bash' },
@@ -383,11 +385,11 @@ const dexTerminal = s => dexRows(dexView(s, dex, cfg), 8).join('\n') + '\n[ Canc
 
 const letters = 'abcdefghijklmnopqrstuvwxyz'
 const cards = SCENARIOS.map((s, i) => {
-  const panel = theme => `<div class="panel ${theme}">${s.bands.map(b => desktopBand({ ...b, tab: b.tab || 'levels', activity: b.activity || null, agents: b.agents || [] })).join('')}</div>`
+  const panel = theme => `<div class="panel ${theme}">${s.bands.map(b => desktopBand({ ...b, activity: b.activity || null, agents: b.agents || [] })).join('')}</div>`
   const term = (s.terminal ?? [])
     .map(
       b =>
-        `<div class="pair"><pre class="panel light">${esc(`(${b.note})\n${terminalBand({ ...b, tab: b.tab || 'levels', activity: b.activity || null, agents: b.agents || [] })}`)}</pre><pre class="panel dark">${esc(`(${b.note})\n${terminalBand({ ...b, tab: b.tab || 'levels', activity: b.activity || null, agents: b.agents || [] })}`)}</pre></div>`,
+        `<div class="pair"><pre class="panel light">${esc(`(${b.note})\n${terminalBand({ ...b, activity: b.activity || null, agents: b.agents || [] })}`)}</pre><pre class="panel dark">${esc(`(${b.note})\n${terminalBand({ ...b, activity: b.activity || null, agents: b.agents || [] })}`)}</pre></div>`,
     )
     .join('')
   return `<section><h2><span>${s.n ?? letters[i]}</span> ${esc(s.caption)}</h2><div class="pair">${panel('light')}${panel('dark')}</div>${term}</section>`
@@ -481,11 +483,12 @@ const html = `<!doctype html>
   .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
   .panel { min-width: 0; overflow-x: auto; padding: 14px; border-radius: 8px; display: flex; flex-direction: column; gap: 10px; }
   .panel.light { background: #fff; color: #1d1d1d; } .panel.dark { background: #1e1e1e; color: #e8e8e8; }
-  .band { display: flex; align-items: center; gap: 14px; }
+  .band { display: flex; align-items: center; gap: 14px; } .band > .plate, .band > .info { align-self: flex-start; }
   .spr { width: 80px; height: 80px; flex: none; } .spr svg { display: block; }
   .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .lbl { font-size: 11px; opacity: .6; } .title { font-weight: 700; } .trow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .rarity { padding: 2px 8px; border-radius: 3px; font-size: 11px; font-weight: 700; }
-  .tab { border: 0; padding: 0; font-size: 12px; cursor: pointer; margin-right: 4px; } .tab.active { font-weight: 700; }
+  .plate { flex: none; width: ${XP_BAR_PX}px; display: flex; flex-direction: column; gap: 3px; } .plate svg { display: block; }
+  .prow { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .num { font-variant-numeric: tabular-nums; font-size: 13px; } .grow { flex: 1; font-size: 13px; }
   .hintbtn { border: 0; padding: 0; opacity: .55; font-size: 12px; } .dexbtn { border: 0; padding: 0; opacity: .55; font-size: 12px; cursor: pointer; } .help { font-size: 12px; opacity: .85; padding: 6px 0 0 94px; display: flex; flex-direction: column; gap: 2px; } .help button { align-self: flex-start; margin-top: 4px; } .dexhelp { padding: 8px 0 0 0; gap: 8px; } .dexrow { gap: 10px; } .spr.sm { width: 48px; height: 48px; }
   .bar { height: 6px; background: ${TRACK}; } .bar i { display: block; height: 100%; }
   .sub { opacity: .75; font-size: 12px; } .advice { color: #E0A030; font-weight: 700; font-size: 12px; }
