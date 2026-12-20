@@ -136,7 +136,7 @@ One view, no tabs: the sprite, a name plate on the left, the agents on the right
 
 | Part | Shows |
 |---|---|
-| Name plate | `Name ✦✦ [Rarity]` and `Lv N` on top (✦ = aura tier, in the type's colour; ★ legendary, ✨ shiny). An HP-style XP bar: dark rounded shell, amber `XP` tag, green fill (SVG on desktop, shaded blocks in the terminal). Then `Pending +N XP` and `into/need` (or `Ready to evolve`), then `n/m compacts → Next (Lv L)` or `Fully evolved`. Last row: `New egg (n/15)` with the `!hint` and `dex` buttons |
+| Name plate | `Name ✦✦ [Rarity]` and `Lv N` on top (✦ = aura tier, in the type's colour; ★ legendary, ✨ shiny). Two bars in one dark shell: **HP** on top, the 5-hour usage window left (100 − % used): green above 50%, orange from 50%, red at 10% and below; full green with no reading (no subscription, or before the first reply). Cosmetic: nothing in the game reads it; hover shows `HP n% · 5-hour limit usage n% · resets h:mm`. Under it a thin blue **XP** strip (SVG on desktop; shaded blocks and a thin line in the terminal). Then `Pending +N XP` and `into/need` (or `Ready to evolve`) in the same small dim text, then `n/m compacts → Next (Lv L)` or `Fully evolved`. Last row: `New egg (n/15)` with the `!hint` and `dex` buttons |
 | Agents column | Header `🤖 N running` and `×`. Then a summary of now, never a log: `Current action - …`, one `Agent N - [name - ]…` row per live agent. Max 3 rows; extra agents fold into `(+N more)`. Last row: `Context n% · tokens / window · Tools n used · n calls`, coloured green / amber / red by the thresholds (no context bar) |
 | Advice | Amber row under the agents when a compact is recommended |
 

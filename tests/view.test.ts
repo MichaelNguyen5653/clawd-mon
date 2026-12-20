@@ -25,6 +25,9 @@ import {
   eventToast,
   rarityLabel,
   formatTokens,
+  AMBER,
+  GREEN,
+  RED,
   HINT_COMMANDS,
   hintRows,
   hintRules,
@@ -38,7 +41,12 @@ import {
   spriteSvg,
   spriteViewBox,
   titleOf,
-  xpBarSvg,
+  hpAlt,
+  hpColor,
+  hpLeft,
+  hpXpBarSvg,
+  thinBar,
+  XP_BLUE,
   xpLine,
   xpNumbers,
 } from '../hooks/view'
@@ -170,18 +178,88 @@ describe('name plate', () => {
     expect(xpLine(p)).toBe(`XP ${xpNumbers(p)}`)
   })
 
-  test('the XP bar is a rounded shell with an XP tag and a green fill as wide as the fraction', async () => {
-    const fillWidth = (svg: string) => Number(svg.match(/<rect x="\d+" y="4" width="([\d.]+)"[^>]*fill="#4CAF50"/)?.[1] ?? 0)
-    const half = xpBarSvg(0.5, 240, 16)
-    expect(half).toMatch(/^<svg [^>]*width="240" height="16"/)
-    expect(half).toContain('>XP</text>')
-    expect(half).toMatch(/<rect x="0.5" y="0.5" width="239" height="15" rx="7.5"/)
-    const track = 240 - 30 - 4
-    expect(fillWidth(half)).toBe(track / 2)
-    expect(fillWidth(xpBarSvg(1, 240, 16))).toBe(track)
-    expect(fillWidth(xpBarSvg(2, 240, 16))).toBe(track)
-    expect(xpBarSvg(0, 240, 16)).not.toContain('#4CAF50')
-    expect(xpBarSvg(Number.NaN, 240, 16)).not.toContain('#4CAF50')
+  test('HP is the 5-hour window left; no reading is full', async () => {
+    expect(hpLeft({ percentUsed: 38 })).toBe(62)
+    expect(hpLeft({ percentUsed: 0 })).toBe(100)
+    expect(hpLeft({ percentUsed: 120 })).toBe(0)
+    expect(hpLeft({ percentUsed: -5 })).toBe(100)
+    expect(Math.round(hpLeft({ percentUsed: 33.3 })! * 10) / 10).toBe(66.7)
+    expect(hpLeft(undefined)).toBeUndefined()
+    expect(hpLeft({ percentUsed: Number.NaN })).toBeUndefined()
+  })
+
+  test('HP colour: green above half, orange to 11, red at 10 and below', async () => {
+    expect(hpColor(100)).toBe(GREEN)
+    expect(hpColor(51)).toBe(GREEN)
+    expect(hpColor(50)).toBe(AMBER)
+    expect(hpColor(11)).toBe(AMBER)
+    expect(hpColor(10.5)).toBe(AMBER)
+    expect(hpColor(10)).toBe(RED)
+    expect(hpColor(0)).toBe(RED)
+    expect(hpColor(undefined)).toBe(GREEN)
+  })
+
+  test('HP alt text: left, used and the reset time; no reading says so', async () => {
+    const at = new Date(2026, 11, 20, 15, 40).toISOString()
+    expect(hpAlt({ percentUsed: 38, resetsAt: at })).toBe('HP 62% · 5-hour limit usage 38% · resets 3:40 PM')
+    expect(hpAlt({ percentUsed: 38 })).toBe('HP 62% · 5-hour limit usage 38%')
+    expect(hpAlt({ percentUsed: 0, resetsAt: new Date(2026, 0, 1, 0, 5).toISOString() })).toBe('HP 100% · 5-hour limit usage 0% · resets 12:05 AM')
+    expect(hpAlt({ percentUsed: 12.5, resetsAt: 'not a date' })).toBe('HP 88% · 5-hour limit usage 13%')
+    expect(hpAlt(undefined)).toBe('5-hour limit usage: no reading')
+  })
+
+  test('the bar: HP track on top in the HP colour, a thin blue XP track under it', async () => {
+    const fill = (svg: string, bar: string) => svg.match(new RegExp(`<rect data-bar="${bar}" x="([\\d.]+)" y="([\\d.]+)" width="([\\d.]+)" height="([\\d.]+)"[^>]*fill="([^"]+)"`))
+    const svg = hpXpBarSvg(62, 0.5, 234, 22)
+    expect(svg).toMatch(/^<svg [^>]*width="234" height="22"/)
+    expect(svg).toContain('>HP</text>')
+    expect(svg).toContain('>XP</text>')
+    const track = fill(svg, 'hp-track')!
+    const hp = fill(svg, 'hp-fill')!
+    const xpTrack = fill(svg, 'xp-track')!
+    const xp = fill(svg, 'xp-fill')!
+    const trackW = Number(track[3])
+    expect(Number(hp[3])).toBe(Math.round(trackW * 6.2) / 10)
+    expect(hp[5]).toBe(GREEN)
+    expect(Number(xp[3])).toBe(Math.round(trackW * 5) / 10)
+    expect(xp[5]).toBe(XP_BLUE)
+    // Same left and right edges; XP sits under HP and is thinner.
+    expect(xpTrack[1]).toBe(track[1])
+    expect(xpTrack[3]).toBe(track[3])
+    expect(Number(xpTrack[2])).toBeGreaterThan(Number(track[2]) + Number(track[4]))
+    expect(Number(xpTrack[4])).toBeLessThan(Number(track[4]) / 2)
+    expect(fill(hpXpBarSvg(40, 1), 'hp-fill')![5]).toBe(AMBER)
+    expect(fill(hpXpBarSvg(8, 1), 'hp-fill')![5]).toBe(RED)
+    expect(fill(hpXpBarSvg(8, 1), 'xp-fill')![5]).toBe(XP_BLUE)
+  })
+
+  test('the bar: no reading is full green; empty XP and HP draw no fill', async () => {
+    const width = (svg: string, bar: string) => Number(svg.match(new RegExp(`data-bar="${bar}" x="[\\d.]+" y="[\\d.]+" width="([\\d.]+)"`))?.[1] ?? 0)
+    const none = hpXpBarSvg(undefined, 0)
+    expect(width(none, 'hp-fill')).toBe(width(none, 'hp-track'))
+    expect(none).toContain(GREEN)
+    expect(none).not.toContain('data-bar="xp-fill"')
+    expect(hpXpBarSvg(0, Number.NaN)).not.toContain('data-bar="hp-fill"')
+    expect(hpXpBarSvg(0, Number.NaN)).not.toContain('data-bar="xp-fill"')
+    expect(width(hpXpBarSvg(100, 2), 'xp-fill')).toBe(width(hpXpBarSvg(100, 2), 'xp-track'))
+  })
+
+  test('the bar: each half carries its own hover tooltip, escaped; none without titles', async () => {
+    const svg = hpXpBarSvg(62, 0.5, 234, 22, { hp: 'HP 62% · 5-hour limit usage 38%', xp: 'XP 1<2 & 3' })
+    expect(svg).toMatch(/<g data-bar="hp"><title>HP 62% · 5-hour limit usage 38%<\/title><rect x="0" y="0" width="234" height="[\d.]+" fill="transparent"\/>/)
+    expect(svg).toContain('<g data-bar="xp"><title>XP 1&lt;2 &amp; 3</title>')
+    // The HP tooltip group holds the HP track; the XP group holds the XP strip.
+    const hpGroup = svg.slice(svg.indexOf('<g data-bar="hp">'), svg.indexOf('<g data-bar="xp">'))
+    expect(hpGroup).toContain('data-bar="hp-track"')
+    expect(hpGroup).not.toContain('data-bar="xp-track"')
+    expect(hpXpBarSvg(62, 0.5)).not.toContain('<title>')
+  })
+
+  test('terminal thin bar: heavy line for the fill, light line for the rest', async () => {
+    expect(thinBar(0.5, 8)).toEqual(['━━━━', '────'])
+    expect(thinBar(0, 4)).toEqual(['', '────'])
+    expect(thinBar(1.5, 4)).toEqual(['━━━━', ''])
+    expect(thinBar(Number.NaN, 4)).toEqual(['', '────'])
   })
 })
 

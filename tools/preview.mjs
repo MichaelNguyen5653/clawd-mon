@@ -48,10 +48,15 @@ import {
   SCENE_OF,
   spriteSvg,
   textBar,
+  thinBar,
   titleOf,
-  xpBarSvg,
+  hpAlt,
+  hpLeft,
+  hpXpBarSvg,
+  xpLine,
   xpNumbers,
-  XP_BAR_PX,
+  BAR_HEIGHT,
+  BAR_PX,
 } from '../hooks/view.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -105,7 +110,12 @@ const IDLE = { doing: {}, busy: false, task: null, tasks: {} }
 const LIVE = new Set(['pending', 'running', 'waiting', 'idle'])
 const agentsOf = list => agentsLabel({ running: list.filter(a => LIVE.has(a.status)).length, total: list.length, list })
 
-const usage = (percent, window = 1_000_000) => ({ tokens: Math.round((percent / 100) * window), window, percent })
+const usage = (percent, window = 1_000_000, fiveHourUsed) => ({
+  tokens: Math.round((percent / 100) * window),
+  window,
+  percent,
+  ...(fiveHourUsed === undefined ? {} : { fiveHour: { percentUsed: fiveHourUsed } }),
+})
 
 // ---------- rendering ----------
 
@@ -179,8 +189,8 @@ function desktopBand({ save, usage: u, label, hint = false, activity = null, age
   <div class="plate">
     ${label ? `<div class="lbl">${esc(label)}</div>` : ''}
     <div class="prow"><span class="trow"><span class="title">${esc(nameOf(p))}</span>${aura ? `<b style="color:${auraColor(p)}">${aura}</b>` : ''}${p.kind === 'mon' ? `<span class="rarity" style="background:${RARITY_COLOR[p.rarity]};color:#fff">${esc(rarityLabel(p.rarity))}</span>` : ''}</span><span class="title">Lv ${p.level}</span></div>
-    ${xpBarSvg(p.fraction)}
-    <div class="prow"><span class="sub">${esc(pendingLine(p))}</span><b class="num">${esc(xpNumbers(p))}</b></div>
+    ${hpXpBarSvg(hpLeft(u?.fiveHour), p.fraction, BAR_PX, BAR_HEIGHT, { hp: hpAlt(u?.fiveHour), xp: xpLine(p) })}
+    <div class="prow"><span class="sub">${esc(pendingLine(p))}</span><span class="sub num">${esc(xpNumbers(p))}</span></div>
     ${evolve ? `<div class="sub">${esc(evolve)}</div>` : ''}
     <div class="prow"><span class="sub">${esc(milestone)}</span><span class="trow"><button class="hintbtn"${hint ? ' style="opacity:1"' : ''}>!hint</button><button class="dexbtn">dex</button></span></div>
   </div>
@@ -202,7 +212,8 @@ function terminalBand({ save, usage: u, hint = false, maxRows = 12, activity = n
   const rarityText = p.kind === 'mon' ? ` [${rarityLabel(p.rarity)}]` : ''
   const plate = [
     pad(`${nameOf(p)}${aura ? ` ${aura}` : ''}${rarityText}`, `Lv ${p.level}`),
-    ` XP ${textBar(p.fraction, 24)} `,
+    ` HP ${textBar(hpLeft(u?.fiveHour) === undefined ? 1 : hpLeft(u?.fiveHour) / 100, 24)} `,
+    ` xp ${thinBar(p.fraction, 24).join('')}`.padEnd(W),
     pad(pendingLine(p), xpNumbers(p)),
     evolveLine(p).slice(0, W).padEnd(W),
     pad(milestoneLine(overview(save)), '!hint dex'),
@@ -377,6 +388,16 @@ SCENARIOS.push(
       { save: formShiny(131, 36), usage: usage(20) },
     ],
   },
+  {
+    n: 'z',
+    caption: 'HP is the 5-hour window left: no reading (full green), 38% used, 60% used (orange), 92% used (red). XP is the thin blue strip.',
+    bands: [
+      { save: mon(131, 36), usage: usage(20) },
+      { save: mon(131, 36), usage: usage(20, 1_000_000, 38) },
+      { save: mon(6, 40, { compacts: 8 }), usage: usage(20, 1_000_000, 60) },
+      { save: mon(25, 12), usage: usage(20, 1_000_000, 92) },
+    ],
+  },
 )
 
 const boxDemo = {
@@ -538,7 +559,7 @@ const html = `<!doctype html>
   .spr { width: 80px; height: 80px; flex: none; } .spr svg { display: block; }
   .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .lbl { font-size: 11px; opacity: .6; } .title { font-weight: 700; } .trow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .rarity { padding: 2px 8px; border-radius: 3px; font-size: 11px; font-weight: 700; }
-  .plate { flex: none; width: ${XP_BAR_PX}px; display: flex; flex-direction: column; gap: 3px; } .plate svg { display: block; }
+  .plate { flex: none; width: ${BAR_PX}px; display: flex; flex-direction: column; gap: 3px; } .plate svg { display: block; }
   .prow { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .num { font-variant-numeric: tabular-nums; font-size: 13px; } .grow { flex: 1; font-size: 13px; }
   .hintbtn { border: 0; padding: 0; opacity: .55; font-size: 12px; } .dexbtn { border: 0; padding: 0; opacity: .55; font-size: 12px; cursor: pointer; } .help { font-size: 12px; opacity: .85; padding: 6px 0 0 94px; display: flex; flex-direction: column; gap: 2px; } .help button { align-self: flex-start; margin-top: 4px; } .dexhelp { padding: 8px 0 0 0; gap: 8px; } .dexrow { gap: 10px; } .spr.sm { width: 48px; height: 48px; }
   .bar { height: 6px; background: ${TRACK}; } .bar i { display: block; height: 100%; }

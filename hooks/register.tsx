@@ -5,7 +5,7 @@
 // live in engine.ts (pure, unit-tested); this file wires them to the session:
 //
 //   session.start     load the save from $.store, register /clawd-mon
-//   session.measure   keep the context reading fresh for the band
+//   session.measure   keep the context and 5-hour readings fresh for the band (HP is the 5-hour window left)
 //   turn.complete     bank the turn's tokens, decay pending in a crowded context
 //   session.compact   apply pending for compacts that reach this tier (manual, auto, plugin)
 //   command.run       /clawd-mon [show|hide|status|choose|branch|reset|reset-all]
@@ -17,7 +17,7 @@
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import type { ClawdMonUsage } from '../types'
+import type { ClawdMonFiveHour, ClawdMonUsage } from '../types'
 
 import {
   applyCompact,
@@ -77,13 +77,18 @@ import {
   pendingLine,
   spriteSvg,
   textBar,
+  thinBar,
   titleOf,
-  xpBarSvg,
+  hpAlt,
+  hpColor,
+  hpLeft,
+  hpXpBarSvg,
   xpLine,
   xpNumbers,
-  XP_BAR_HEIGHT,
-  XP_BAR_PX,
-  XP_SHELL,
+  BAR_HEIGHT,
+  BAR_PX,
+  BAR_SHELL,
+  XP_BLUE,
   type Box as SpriteBox,
 } from './view'
 
@@ -285,10 +290,28 @@ async function readWindow($: EngineInterface): Promise<void> {
   compactWindow = typeof w === 'number' && w > 0 ? w : 0
 }
 
-/** A context reading measured against the auto-compact window instead of the model's. */
-function reading(context: { tokens?: number; window: number }): ClawdMonUsage {
+type RateLimit = { kind: string; percentUsed: number; resetsAt?: string }
+
+/** The 5-hour window among the session's rate limits; undefined when it has no reading. */
+function fiveHourOf(limits: readonly RateLimit[] | undefined): ClawdMonFiveHour | undefined {
+  const w = limits?.find(l => l.kind === 'five_hour')
+  if (!w || typeof w.percentUsed !== 'number' || !Number.isFinite(w.percentUsed)) return undefined
+  return w.resetsAt ? { percentUsed: w.percentUsed, resetsAt: w.resetsAt } : { percentUsed: w.percentUsed }
+}
+
+/**
+ * A context reading measured against the auto-compact window instead of the model's, plus the 5-hour window.
+ * A measurement without a 5-hour reading keeps the last one, so the HP bar never flashes back to full.
+ */
+function reading(
+  context: { tokens?: number; window: number },
+  limits?: readonly RateLimit[],
+  prev?: ClawdMonUsage | null,
+): ClawdMonUsage {
   const window = compactWindow > 0 ? compactWindow : context.window
-  return { tokens: context.tokens, window, percent: contextPercent(context.tokens, window) }
+  const base: ClawdMonUsage = { tokens: context.tokens, window, percent: contextPercent(context.tokens, window) }
+  const fiveHour = fiveHourOf(limits) ?? prev?.fiveHour
+  return fiveHour ? { ...base, fiveHour } : base
 }
 
 async function currentPercent($: EngineInterface): Promise<number | undefined> {
@@ -400,8 +423,8 @@ async function seedTools($: EngineInterface): Promise<void> {
 }
 
 async function refreshUsage($: EngineInterface): Promise<void> {
-  const { context } = await $.session.usage()
-  await update($, usageAtom, () => reading(context))
+  const { context, rateLimits } = await $.session.usage()
+  await update($, usageAtom, prev => reading(context, rateLimits, prev))
 }
 
 /** Applies the bank for a compact that finished, and announces what it did. */
@@ -680,8 +703,8 @@ export const register: Register = (on, options) => {
   })
 
   on('session.measure', async ($, e, next) => {
-    const c = e.context
-    await quietly(update($, usageAtom, () => reading(c)))
+    const { context: c, rateLimits } = e
+    await quietly(update($, usageAtom, prev => reading(c, rateLimits, prev)))
     await quietly(refreshSave($))
     return next(e)
   })
@@ -752,9 +775,9 @@ export const register: Register = (on, options) => {
         let percent: number | undefined
         if (isMain) {
           try {
-            const { context } = await $.session.usage()
+            const { context, rateLimits } = await $.session.usage()
             ctxTokens = context.tokens
-            const r = reading(context)
+            const r = reading(context, rateLimits, await read($, usageAtom))
             percent = r.percent
             await update($, usageAtom, () => r)
           } catch {
@@ -886,6 +909,10 @@ export const register: Register = (on, options) => {
     const aura = auraMarks(p)
     const level = `Lv ${p.level}`
     const numbers = xpNumbers(p)
+    // HP is the 5-hour window left (cosmetic); undefined with no reading draws a full green bar.
+    const hp = hpLeft(usage?.fiveHour)
+    const hpTint = hpColor(hp)
+    const [xpFill, xpRest] = thinBar(p.fraction, TERMINAL_BAR_CELLS)
     const pending = pendingLine(p)
     const evolve = evolveLine(p)
     const tools = await read($, toolsAtom)
@@ -965,14 +992,19 @@ export const register: Register = (on, options) => {
               </Box>
               <Text key="level" bold>{level}</Text>
             </Box>
+            <Box key="hp-bar" flexDirection="row">
+              <Text backgroundColor={BAR_SHELL} color={AMBER} bold>{' HP '}</Text>
+              <Text backgroundColor={BAR_SHELL} color={hpTint}>{textBar(hp === undefined ? 1 : hp / 100, TERMINAL_BAR_CELLS)}</Text>
+              <Text backgroundColor={BAR_SHELL}>{' '}</Text>
+            </Box>
             <Box key="xp-bar" flexDirection="row">
-              <Text backgroundColor={XP_SHELL} color={AMBER} bold>{' XP '}</Text>
-              <Text backgroundColor={XP_SHELL} color={GREEN}>{textBar(p.fraction, TERMINAL_BAR_CELLS)}</Text>
-              <Text backgroundColor={XP_SHELL}>{' '}</Text>
+              <Text dimColor>{' xp '}</Text>
+              <Text color={XP_BLUE}>{xpFill}</Text>
+              <Text dimColor>{xpRest}</Text>
             </Box>
             <Box flexDirection="row" justifyContent="space-between" gap={1}>
               <Text key="pending" dimColor>{pending}</Text>
-              <Text key="xp" bold>{numbers}</Text>
+              <Text key="xp" dimColor>{numbers}</Text>
             </Box>
             <Box key="plate-actions" flexDirection="row" gap={1}>
               <Box flexShrink={1} flexGrow={1}>
@@ -1023,10 +1055,10 @@ export const register: Register = (on, options) => {
     const table = $.ui.resolve(e)
     const { Box, Text, Button } = table
     const pct = (f: number) => `${Math.round(Math.max(0, Math.min(1, f)) * 100)}%` as const
-    const barRow = (fraction: number, color: string, key?: string) => (
-      <Box key={key} flexDirection="row" width="100%" height={1}>
-        {fraction > 0 ? <Box width={pct(fraction)} height={1} backgroundColor={color} /> : null}
-        <Box flexGrow={1} height={1} backgroundColor={TRACK} />
+    const barRow = (fraction: number, color: string, key?: string, height = 1) => (
+      <Box key={key} flexDirection="row" width="100%" height={height}>
+        {fraction > 0 ? <Box width={pct(fraction)} height={height} backgroundColor={color} /> : null}
+        <Box flexGrow={1} height={height} backgroundColor={TRACK} />
       </Box>
     )
     const legendSprites = await Promise.all(shownLegends.map(r => loadSprite($, r.id)))
@@ -1065,13 +1097,27 @@ export const register: Register = (on, options) => {
             <Text key="level" bold>{level}</Text>
           </Box>
           {'Svg' in table ? (
-            <table.Svg key="xp-bar" source={xpBarSvg(p.fraction)} alt={xpLine(p)} width={XP_BAR_PX} height={XP_BAR_HEIGHT} />
+            // Keyed, so hovering anywhere on the bar reveals the card under it (the surface's own hover, no hook runs).
+            <Box key="hp-xp-bar" flexDirection="column">
+              <table.Svg
+                source={hpXpBarSvg(hp, p.fraction)}
+                alt={`${hpAlt(usage?.fiveHour)} · ${xpLine(p)}`}
+                width={BAR_PX}
+                height={BAR_HEIGHT}
+              />
+              <Box position="absolute" top={1.6} left={0} display="none" hover={{ display: 'flex' }} backgroundColor={BAR_SHELL} paddingX={1}>
+                <Text color="#FFFFFF" size="caption">{hpAlt(usage?.fiveHour)}</Text>
+              </Box>
+            </Box>
           ) : (
-            barRow(p.fraction, GREEN, 'xp-bar')
+            <Box key="hp-xp-bar" flexDirection="column" width="100%">
+              {barRow(hp === undefined ? 1 : hp / 100, hpTint, 'hp-bar')}
+              {barRow(p.fraction, XP_BLUE, 'xp-bar', 0.3)}
+            </Box>
           )}
           <Box flexDirection="row" justifyContent="space-between" gap={2} width="100%">
             <Text key="pending" dimColor>{pending}</Text>
-            <Text key="xp" bold tabular>{numbers}</Text>
+            <Text key="xp" dimColor tabular>{numbers}</Text>
           </Box>
           <Box key="plate-actions" flexDirection="row" alignItems="center" justifyContent="space-between" gap={2} width="100%">
             <Text key="milestone" dimColor>{milestone}</Text>
