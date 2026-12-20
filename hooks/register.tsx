@@ -140,8 +140,13 @@ function loadDex($: EngineInterface): Promise<Dex> {
     dexPromise = Promise.all([
       $.fs.read(`${root}/data/pokedex.json`),
       $.fs.read(`${root}/data/growth.json`),
+      // Optional: missing or unreadable forms leave every species on its own sprite.
+      $.fs
+        .read(`${root}/data/forms.json`)
+        .then(text => JSON.parse(text) as Dex['forms'])
+        .catch(() => undefined),
     ])
-      .then(([species, growth]) => ({ species: JSON.parse(species), growth: JSON.parse(growth) }) as Dex)
+      .then(([species, growth, forms]) => ({ species: JSON.parse(species), growth: JSON.parse(growth), forms }) as Dex)
       .catch(error => {
         dexPromise = null
         throw error
@@ -166,7 +171,7 @@ function loadBounds($: EngineInterface): Promise<Record<string, SpriteBox>> {
 const sprites = new Map<string, string | null>()
 
 /** Base64 PNG of a sprite from the plugin's assets, or null when the file is not there. */
-async function loadSprite($: EngineInterface, key: number | 'egg'): Promise<string | null> {
+async function loadSprite($: EngineInterface, key: number | string): Promise<string | null> {
   const name = String(key)
   const cached = sprites.get(name)
   if (cached !== undefined) return cached
@@ -860,11 +865,21 @@ export const register: Register = (on, options) => {
       save,
       cfg,
     )
-    const spriteKey = p.kind === 'egg' ? 'egg' : p.id
     const isShiny = p.kind === 'mon' && p.shiny
-    const sprite = isShiny ? await loadShiny($, p.id) : await loadSprite($, spriteKey)
+    // An unlocked form replaces the species' sprite. Its shiny is its own picture (no palette swap); a missing file
+    // falls back to the form's normal sprite, then to the species' own, so the band is never empty.
+    const form = p.kind === 'mon' ? (p.form ?? null) : null
+    let shownKey: number | string = p.kind === 'egg' ? 'egg' : p.id
+    let sprite: string | null = null
+    for (const key of form ? [isShiny ? form.shiny : null, form.sprite] : []) {
+      if (key === null || sprite !== null) continue
+      sprite = await loadSprite($, key)
+      if (sprite !== null) shownKey = key
+    }
+    const paletteShiny = isShiny && sprite === null
+    if (sprite === null) sprite = paletteShiny && p.kind === 'mon' ? await loadShiny($, p.id) : await loadSprite($, shownKey)
     const allBounds = await loadBounds($)
-    const bounds = (isShiny ? allBounds[`${spriteKey}-shiny`] : undefined) ?? allBounds[String(spriteKey)]
+    const bounds = (paletteShiny ? allBounds[`${shownKey}-shiny`] : undefined) ?? allBounds[String(shownKey)]
 
     const title = titleOf(p)
     const name = nameOf(p)
@@ -959,6 +974,13 @@ export const register: Register = (on, options) => {
               <Text key="pending" dimColor>{pending}</Text>
               <Text key="xp" bold>{numbers}</Text>
             </Box>
+            <Box key="plate-actions" flexDirection="row" gap={1}>
+              <Box flexShrink={1} flexGrow={1}>
+                <Text key="milestone" dimColor wrap="truncate-end">{milestone}</Text>
+              </Box>
+              <Button key="hint" label="!hint" plain dimColor={!hintOpen} onPress={toggleHint} />
+              <Button key="dex" label="dex" plain dimColor={!dexOpen} onPress={toggleDex} />
+            </Box>
             {evolve ? <Text key="evolve" dimColor wrap="truncate-end">{evolve}</Text> : null}
           </Box>
           <Box flexDirection="column" flexGrow={1}>
@@ -966,9 +988,6 @@ export const register: Register = (on, options) => {
               <Box flexGrow={1}>
                 <Text key="agents" bold wrap="truncate-end">{agentsLabel(agents)}</Text>
               </Box>
-              <Text key="milestone" dimColor>{milestone}</Text>
-              <Button key="hint" label="!hint" plain dimColor={!hintOpen} onPress={toggleHint} />
-              <Button key="dex" label="dex" plain dimColor={!dexOpen} onPress={toggleDex} />
               <Button key="hide" label="×" plain dimColor role="dismiss" onPress={hide} />
             </Box>
             {isPanel ? (
@@ -1054,6 +1073,13 @@ export const register: Register = (on, options) => {
             <Text key="pending" dimColor>{pending}</Text>
             <Text key="xp" bold tabular>{numbers}</Text>
           </Box>
+          <Box key="plate-actions" flexDirection="row" alignItems="center" justifyContent="space-between" gap={2} width="100%">
+            <Text key="milestone" dimColor>{milestone}</Text>
+            <Box flexDirection="row" alignItems="center" gap={1}>
+              <Button key="hint" label="!hint" plain dimColor={!hintOpen} onPress={toggleHint} />
+              <Button key="dex" label="dex" plain dimColor={!dexOpen} onPress={toggleDex} />
+            </Box>
+          </Box>
           {evolve ? <Text key="evolve" dimColor>{evolve}</Text> : null}
         </Box>
         <Box flexDirection="column" flexGrow={1} alignSelf="flex-start">
@@ -1061,9 +1087,6 @@ export const register: Register = (on, options) => {
             <Box flexGrow={1}>
               <Text key="agents" bold>{agentsLabel(agents)}</Text>
             </Box>
-            <Text key="milestone" dimColor>{milestone}</Text>
-            <Button key="hint" label="!hint" plain dimColor={!hintOpen} onPress={toggleHint} />
-            <Button key="dex" label="dex" plain dimColor={!dexOpen} onPress={toggleDex} />
             <Button key="hide" label="×" plain dimColor role="dismiss" onPress={hide} />
           </Box>
           {isPanel ? (

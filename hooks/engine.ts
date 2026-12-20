@@ -34,10 +34,30 @@ export type Species = {
 /** Tier of a species, shared by its whole evolution line. */
 export type Rarity = 'starter' | 'common' | 'uncommon' | 'rare' | 'legendary'
 
+/** A look a final species takes on from `level` (data/forms.json; docs/specs/form-progression.md). */
+export type FormStep = {
+  level: number
+  /** Sprite key: assets/sprites/<sprite>.png. */
+  sprite: string
+  /** Sprite key of its shiny, or null: then shiny owners see `sprite`. */
+  shiny: string | null
+}
+
 export type Dex = {
   species: Species[]
   /** Cumulative XP by level: `growth[rate][level]` is the XP at which `level` starts. */
   growth: Record<Rate, number[]>
+  /** Extra forms of final species by species id, in unlock order; missing = none. */
+  forms?: Record<string, FormStep[]>
+}
+
+/** The highest form of species `id` unlocked at `level`, or null for the species' own sprite. */
+export function formAt(dex: Dex, id: number, level: number): FormStep | null {
+  let found: FormStep | null = null
+  for (const f of dex.forms?.[String(id)] ?? []) {
+    if (typeof f?.level === 'number' && typeof f.sprite === 'string' && level >= f.level) found = f
+  }
+  return found
 }
 
 export type Config = {
@@ -1054,6 +1074,8 @@ export type Progress =
       /** Shooting stars and twinkles earned by level (see auraExtras). */
       extras: { shooting: number; twinkle: number }
       shiny: boolean
+      /** The extra form shown at this level, or null for the species' own sprite. */
+      form?: FormStep | null
     }
 
 function entryProgress(entry: Entry, pending: number, dex: Dex): Progress {
@@ -1099,6 +1121,7 @@ function entryProgress(entry: Entry, pending: number, dex: Dex): Progress {
     types: sp.types,
     extras: auraExtras(level),
     shiny: entry.shiny,
+    form: formAt(dex, sp.id, level),
   }
 }
 

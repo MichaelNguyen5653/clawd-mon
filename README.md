@@ -111,6 +111,10 @@ Every Pokémon, from hatch:
 
 1 in 20 hatches is shiny. Rolled as the egg hatches, so an unhatched egg never tells. Official shiny colours, gold stars round the sprite (desktop), `✨` after the level, `✨ Shiny!` in the hatch toast, `✨ n` in the dex header. Stays shiny through evolution and sync.
 
+## Forms
+
+Final forms keep changing look as they level: every final species reaches 4 looks in all (6 for legendaries and Mew), counting its evolution stages. Single-stage species change at Lv 20, 36 and 46; evolving lines 10 levels after the stage they reach. Extra forms are other official 2D sprites and artwork (no 3D), in a different pose, and in the same pixel style as the line where one exists. The band shows the highest form unlocked. A shiny shows the form's own official shiny, or the modern official-artwork shiny where the form has none. Spec: `docs/specs/form-progression.md`; check: `node tools/check-forms.mjs`.
+
 ## Backgrounds
 
 From Lv 15 the sprite stands in a scene picked by its first type (desktop). Meadow and Sea follow your clock: dusk 05-07 and 17-20, night 20-05.
@@ -132,8 +136,8 @@ One view, no tabs: the sprite, a name plate on the left, the agents on the right
 
 | Part | Shows |
 |---|---|
-| Name plate | `Name ✦✦ [Rarity]` and `Lv N` on top (✦ = aura tier, in the type's colour; ★ legendary, ✨ shiny). An HP-style XP bar: dark rounded shell, amber `XP` tag, green fill (SVG on desktop, shaded blocks in the terminal). Then `Pending +N XP` and `into/need` (or `Ready to evolve`), then `n/m compacts → Next (Lv L)` or `Fully evolved` |
-| Agents column | Header `🤖 N running`, `New egg (n/15)`, `!hint`, `dex`, `×`. Then a summary of now, never a log: `Current action - …`, one `Agent N - [name - ]…` row per live agent. Max 3 rows; extra agents fold into `(+N more)`. Last row: `Context n% · tokens / window · Tools n used · n calls`, coloured green / amber / red by the thresholds (no context bar) |
+| Name plate | `Name ✦✦ [Rarity]` and `Lv N` on top (✦ = aura tier, in the type's colour; ★ legendary, ✨ shiny). An HP-style XP bar: dark rounded shell, amber `XP` tag, green fill (SVG on desktop, shaded blocks in the terminal). Then `Pending +N XP` and `into/need` (or `Ready to evolve`), then `n/m compacts → Next (Lv L)` or `Fully evolved`. Last row: `New egg (n/15)` with the `!hint` and `dex` buttons |
+| Agents column | Header `🤖 N running` and `×`. Then a summary of now, never a log: `Current action - …`, one `Agent N - [name - ]…` row per live agent. Max 3 rows; extra agents fold into `(+N more)`. Last row: `Context n% · tokens / window · Tools n used · n calls`, coloured green / amber / red by the thresholds (no context bar) |
 | Advice | Amber row under the agents when a compact is recommended |
 
 Current action: in-progress task (`TodoWrite` / `TaskUpdate`) → `Waiting on Agent N` (foreground agent) → tool label → `Thinking` (turn running) → `Idle`.

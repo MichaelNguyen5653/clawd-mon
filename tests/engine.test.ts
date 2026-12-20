@@ -41,11 +41,13 @@ import {
   auraTier,
   auraNextLevel,
   auraExtras,
+  formAt,
+  type Dex,
   type Entry,
   type GameEvent,
   type Save,
 } from '../hooks/engine'
-import { DEX } from './fixtures'
+import { DEX, GROWTH } from './fixtures'
 
 const A = activeEntry
 
@@ -1644,5 +1646,48 @@ describe('sync offer on the receiving machine', () => {
     expect(q).toMatch(/keeps Ivysaur Lv 20 over Bulbasaur Lv 8/)
     expect(q.trim().endsWith('?')).toBe(true)
     expect(syncQuestion('snowflake', { added: 0, replaced: 0, kept: 1, dropped: 0, conflicts: [] })).toMatch(/no conflicts/)
+  })
+})
+
+describe('form progression', () => {
+  const FORMS: Dex['forms'] = {
+    '3': [
+      { level: 42, sprite: '3-f1', shiny: '3-f1-shiny' },
+      { level: 52, sprite: '3-f2', shiny: null },
+    ],
+  }
+  const dex: Dex = { ...DEX, forms: FORMS }
+  const lv = (n: number) => GROWTH['medium-slow'][n]!
+
+  test('formAt: the highest form unlocked at the level, none before the first', () => {
+    expect(formAt(dex, 3, 41)).toBeNull()
+    expect(formAt(dex, 3, 42)?.sprite).toBe('3-f1')
+    expect(formAt(dex, 3, 51)?.sprite).toBe('3-f1')
+    expect(formAt(dex, 3, 52)?.sprite).toBe('3-f2')
+    expect(formAt(dex, 3, 100)?.sprite).toBe('3-f2')
+  })
+
+  test('formAt: a species without forms, missing data or malformed steps give none', () => {
+    expect(formAt(dex, 1, 100)).toBeNull()
+    expect(formAt(DEX, 3, 100)).toBeNull()
+    expect(formAt({ ...DEX, forms: { '3': [null, { level: 'x' }] as never } }, 3, 100)).toBeNull()
+  })
+
+  test('progress carries the form for the current level; eggs and earlier levels have none', () => {
+    const at = (level: number) => progress(mon(3, lv(level)), dex)
+    const below = at(41)
+    const first = at(45)
+    const second = at(60)
+    expect(below.kind === 'mon' && below.form).toBeNull()
+    expect(first.kind === 'mon' && first.form?.sprite).toBe('3-f1')
+    expect(second.kind === 'mon' && second.form?.sprite).toBe('3-f2')
+    expect(progress(newSave(), dex).kind).toBe('egg')
+  })
+
+  test('a form changes only the sprite: name, level, rarity and aura are the same as without forms', () => {
+    const save = mon(3, lv(60))
+    const { form: _with, ...withForms } = progress(save, dex) as Extract<ReturnType<typeof progress>, { kind: 'mon' }>
+    const { form: _without, ...withoutForms } = progress(save, DEX) as Extract<ReturnType<typeof progress>, { kind: 'mon' }>
+    expect(withForms).toEqual(withoutForms)
   })
 })

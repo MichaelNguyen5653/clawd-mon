@@ -57,6 +57,11 @@ import {
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const readJson = rel => JSON.parse(readFileSync(join(root, rel), 'utf8'))
 const dex = { species: readJson('data/pokedex.json'), growth: readJson('data/growth.json') }
+try {
+  dex.forms = readJson('data/forms.json')
+} catch {
+  console.warn('data/forms.json missing: forms not shown')
+}
 let bounds = {}
 try {
   bounds = readJson('data/sprite-bounds.json')
@@ -130,8 +135,20 @@ const shinyPng = key => (shinyPalettes[key] ? recolourPng(png(String(key)), shin
 function desktopBand({ save, usage: u, label, hint = false, activity = null, agents = [], animate = false, part = 'day' }) {
   const { p, rec, key: plainKey } = view(save, u)
   const isShiny = p.kind === 'mon' && p.shiny
-  const key = isShiny && !shinyPalettes[plainKey] ? `${plainKey}-shiny` : plainKey
-  const b64 = isShiny ? shinyPng(plainKey) : png(key)
+  // A form, as register.tsx picks it: its own shiny file first, then the form sprite.
+  const form = p.kind === 'mon' ? (p.form ?? null) : null
+  let key = plainKey
+  let b64 = null
+  for (const k of form ? [isShiny ? form.shiny : null, form.sprite] : []) {
+    if (k === null || b64 !== null) continue
+    b64 = png(k)
+    if (b64 !== null) key = k
+  }
+  const paletteShiny = isShiny && b64 === null
+  if (b64 === null) {
+    if (paletteShiny && !shinyPalettes[plainKey]) key = `${plainKey}-shiny`
+    b64 = paletteShiny ? shinyPng(plainKey) : png(key)
+  }
   const svg = b64
     ? spriteSvg({
         base64: b64,
@@ -165,9 +182,10 @@ function desktopBand({ save, usage: u, label, hint = false, activity = null, age
     ${xpBarSvg(p.fraction)}
     <div class="prow"><span class="sub">${esc(pendingLine(p))}</span><b class="num">${esc(xpNumbers(p))}</b></div>
     ${evolve ? `<div class="sub">${esc(evolve)}</div>` : ''}
+    <div class="prow"><span class="sub">${esc(milestone)}</span><span class="trow"><button class="hintbtn"${hint ? ' style="opacity:1"' : ''}>!hint</button><button class="dexbtn">dex</button></span></div>
   </div>
   <div class="info">
-    <div class="trow"><b class="grow">${esc(agentsOf(agents))}</b><span class="sub">${esc(milestone)}</span><button class="hintbtn"${hint ? ' style="opacity:1"' : ''}>!hint</button><button class="dexbtn">dex</button><button class="x">×</button></div>
+    <div class="trow"><b class="grow">${esc(agentsOf(agents))}</b><button class="x">×</button></div>
     ${rows.join('\n    ')}
     ${advice ? `<div class="advice">${esc(advice)}</div>` : ''}
   </div>
@@ -187,10 +205,11 @@ function terminalBand({ save, usage: u, hint = false, maxRows = 12, activity = n
     ` XP ${textBar(p.fraction, 24)} `,
     pad(pendingLine(p), xpNumbers(p)),
     evolveLine(p).slice(0, W).padEnd(W),
+    pad(milestoneLine(overview(save)), '!hint dex'),
   ]
   const budget = Math.max(1, maxRows - (advice ? 3 : 2))
   const right = [
-    `${agentsOf(agents)}   ${milestoneLine(overview(save))} !hint dex ×`,
+    `${agentsOf(agents)}   ×`,
     ...(hint
       ? [...hintRows(cfg, budget).map(r => (r.length > 80 ? `${r.slice(0, 79)}…` : r)), '[ Cancel ]']
       : [...actionsRows(activity ?? IDLE, agents, 3, 72), stats(u)]),
@@ -198,7 +217,7 @@ function terminalBand({ save, usage: u, hint = false, maxRows = 12, activity = n
   ]
   const art = ['┌────────┐', '│ sprite │', '│  8x4   │', '└────────┘']
   const rows = []
-  for (let i = 0; i < Math.max(4, right.length); i++) {
+  for (let i = 0; i < Math.max(plate.length, right.length); i++) {
     rows.push(`${art[i] ?? ' '.repeat(10)}  ${plate[i] ?? ' '.repeat(W)}  ${right[i] ?? ''}`.trimEnd())
   }
   return rows.join('\n')
@@ -325,6 +344,38 @@ SCENARIOS.push(
       },
       agents: actionAgentList5
     }],
+  },
+)
+
+// Form progression (data/forms.json): the band shows the highest unlocked form.
+const formShiny = (id, level, opts) => {
+  const s = mon(id, level, opts)
+  return { ...s, box: [{ ...s.box[0], shiny: true }] }
+}
+SCENARIOS.push(
+  {
+    n: 'w',
+    caption: 'Forms, no evolution: Lapras Lv 15 (base), Lv 20, 36, 46 (forms 1 to 3).',
+    bands: [15, 20, 36, 46].map(l => ({ save: mon(131, l), usage: usage(20) })),
+  },
+  {
+    n: 'x',
+    caption: 'Forms, evolving line: Gyarados Lv 25 (base), Lv 30, Lv 40; Venusaur Lv 42; Mewtwo Lv 66 (legendary, 5 extras).',
+    bands: [
+      { save: mon(130, 25, { compacts: 8 }), usage: usage(20) },
+      { save: mon(130, 30, { compacts: 8 }), usage: usage(20) },
+      { save: mon(130, 40, { compacts: 8 }), usage: usage(20) },
+      { save: mon(3, 42, { compacts: 14 }), usage: usage(20) },
+      { save: mon(150, 66), usage: usage(20) },
+    ],
+  },
+  {
+    n: 'y',
+    caption: 'Forms, shiny: own shiny file where there is one, else the swap-for-shiny artwork (Gyarados Lv 40, Lapras Lv 36).',
+    bands: [
+      { save: formShiny(130, 40, { compacts: 8 }), usage: usage(20) },
+      { save: formShiny(131, 36), usage: usage(20) },
+    ],
   },
 )
 
@@ -458,7 +509,7 @@ const shinyMon = (id, level) => {
 }
 const sceneBands = [
   { save: shinyMon(6, 40), usage: usage(30), label: 'Shiny Charizard Lv 40', animate: true },
-  { save: shinyMon(59, 40), usage: usage(30), label: 'Shiny Arcanine (its own picture)', animate: true },
+  { save: shinyMon(59, 39), usage: usage(30), label: 'Shiny Arcanine Lv 39 (its own picture, before its forms)', animate: true },
   { save: mon(7, 14), usage: usage(30), label: `Squirtle Lv 14: below Lv ${SCENE_LEVEL}, no scene`, animate: true },
   { save: mon(7, 15), usage: usage(30), label: 'Squirtle Lv 15', animate: true },
   { save: shinyMon(133, 20), usage: usage(30), label: 'Shiny Eevee at night', animate: true, part: 'night' },

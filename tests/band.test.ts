@@ -278,7 +278,7 @@ describe('band', () => {
     }
   })
 
-  test('the header shows !hint, milestone progress, and the box size when it holds more than one', async ($, on) => {
+  test('the plate shows !hint, milestone progress, and the box size when it holds more than one', async ($, on) => {
     const seen = world(on)
     for (const surface of ['desktop', 'terminal'] as const) {
       seen.store.set('save', { ...mon(1, 5000, { milestone: 14 }), box: [hatchedEntry('a1', 1, 5000), newEntry('a2', 'milestone', 4), newEntry('a3', 'milestone', 4)], activeId: 'a1' })
@@ -1262,5 +1262,83 @@ describe('sync over Remote Control', () => {
     const r = await receive($, 'please send the CLAWDMON-SYNC-PROBE small one')
     expect(r.consumed).toBeUndefined()
     expect(r.text).toBe('please send the CLAWDMON-SYNC-PROBE small one')
+  })
+})
+
+describe('form progression in the band', () => {
+  const FORMS = { '3': [{ level: 42, sprite: '3-f1', shiny: '3-f1-shiny' }] }
+  const lv = (n: number) => GROWTH['medium-slow'][n]!
+  /** Serves data/forms.json, and the form's shiny file when `shinyFile`; records reads of form files. */
+  function serveForms(seen: ReturnType<typeof world>, shinyFile: boolean): string[] {
+    const reads: string[] = []
+    seen.readFile = e => {
+      if (e.path.endsWith('forms.json')) return JSON.stringify(FORMS)
+      if (e.path.endsWith('3-f1-shiny.png')) {
+        reads.push(e.path)
+        return shinyFile ? ({ base64: PNG } as never) : undefined
+      }
+      return undefined
+    }
+    return reads
+  }
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    test(`${surface}: a final species shows its own sprite before its first form's level, the form from it`, async ($, on) => {
+      const seen = world(on)
+      serveForms(seen, false)
+      seen.store.set('save', mon(3, lv(41)))
+      await $.session.start({ cwd: '.', surface, isInteractive: true })
+      let ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
+      expect(seen.spriteReads.some(p => p.endsWith('/3.png'))).toBe(true)
+      expect(seen.spriteReads.some(p => p.endsWith('-f1.png'))).toBe(false)
+      await ui.unmount()
+      seen.store.set('save', mon(3, lv(45)))
+      await $.session.start({ cwd: '.', surface, isInteractive: true })
+      ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
+      expect(seen.spriteReads.some(p => p.endsWith('/3-f1.png'))).toBe(true)
+      await ui.unmount()
+    })
+  }
+
+  for (const shinyFile of [true, false]) {
+    test(shinyFile ? 'a shiny form shows its own shiny picture' : "a shiny form without its shiny file shows the form's normal sprite", async ($, on) => {
+      const seen = world(on)
+      const reads = serveForms(seen, shinyFile)
+      seen.store.set('save', make({ phase: 'mon', speciesId: 3, xp: lv(45), shiny: true }))
+      await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
+      expect(reads.some(p => p.endsWith('3-f1-shiny.png'))).toBe(true)
+      expect(seen.spriteReads.some(p => p.endsWith('/3-f1.png'))).toBe(!shinyFile)
+      expect(await ui.find({ type: 'Svg' })).toBeDefined()
+      await ui.unmount()
+    })
+  }
+
+  test('missing forms data leaves the species sprite', async ($, on) => {
+    const seen = world(on)
+    seen.store.set('save', mon(3, lv(60)))
+    await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
+    expect(seen.spriteReads.some(p => p.endsWith('/3.png'))).toBe(true)
+    expect(seen.spriteReads.some(p => p.endsWith('-f1.png'))).toBe(false)
+    await ui.unmount()
+  })
+})
+
+describe('plate buttons', () => {
+  test('New egg, !hint and dex sit in the plate under the XP bar; × stays in the agents header', async ($, on) => {
+    const seen = world(on)
+    for (const surface of ['desktop', 'terminal'] as const) {
+      seen.store.set('save', mon(1, 5000, { milestone: 3 }))
+      await $.session.start({ cwd: '.', surface, isInteractive: true })
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
+      const plate = JSON.stringify(await ui.find({ key: 'plate-actions' }))
+      expect(plate).toContain('New egg (3/15)')
+      expect(plate).toContain('!hint')
+      expect(plate).toContain('"dex"')
+      expect(plate).not.toContain('×')
+      expect(await ui.find({ key: 'hide' })).toBeDefined()
+      await ui.unmount()
+    }
   })
 })
