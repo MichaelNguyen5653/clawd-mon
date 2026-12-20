@@ -1,7 +1,7 @@
 // Clawd-mon: a Pokemon companion in the band above the prompt.
 //
 // It starts as an egg and grows from the tokens you spend. Tokens bank as pending
-// XP; a compact (the band says "/compact to level up") applies the bank. The rules
+// XP; a compact (!hint says "/compact to level up") applies the bank. The rules
 // live in engine.ts (pure, unit-tested); this file wires them to the session:
 //
 //   session.start     load the save from $.store, register /clawd-mon
@@ -53,12 +53,15 @@ import {
 } from './engine'
 import {
   AMBER,
-  COMPACT_HINT,
   GREEN,
   RARITY_COLOR,
   TRACK,
   actionsRows,
   adviceLine,
+  agentsLabel,
+  auraColor,
+  auraMarks,
+  evolveLine,
   rarityLabel,
   dexRows,
   hintRows,
@@ -67,6 +70,7 @@ import {
   recolourPng,
   wrappedRows,
   milestoneLine,
+  nameOf,
   contextColor,
   statsLine,
   eventToast,
@@ -74,7 +78,12 @@ import {
   spriteSvg,
   textBar,
   titleOf,
+  xpBarSvg,
   xpLine,
+  xpNumbers,
+  XP_BAR_HEIGHT,
+  XP_BAR_PX,
+  XP_SHELL,
   type Box as SpriteBox,
 } from './view'
 
@@ -92,10 +101,16 @@ const toolsAtom = atom({ plugin: 'clawd-mon', key: 'tools' } as const, {
   seeded: false,
 })
 const agentsAtom = atom({ plugin: 'clawd-mon', key: 'agents' } as const, { running: null, total: null, list: [] })
-const tabAtom = atom({ plugin: 'clawd-mon', key: 'tab' } as const, 'actions')
 const activityAtom = atom({ plugin: 'clawd-mon', key: 'activity' } as const, { doing: {}, busy: false, task: null, tasks: {} })
-/** The Actions tab clips each row to this many characters so it never wraps. */
-const ACTIONS_WIDTH = 72
+/** Rows the agents column shows under its header; more agents fold into "(+N more)". */
+const ACTION_ROWS = 3
+/** Columns beside the agents column: sprite, name plate, gaps and ×; its rows are clipped to the rest. */
+const DESKTOP_SIDE_COLUMNS = 51
+const TERMINAL_SIDE_COLUMNS = 46
+/** The terminal's name plate, in cells: name row, XP bar, numbers. */
+const PLATE_COLUMNS = 32
+/** The terminal XP bar's blocks: the shell is these plus " XP " and one cell of end. */
+const TERMINAL_BAR_CELLS = 24
 
 const COMMAND = 'clawd-mon'
 const SAVE_KEY = 'save'
@@ -852,17 +867,21 @@ export const register: Register = (on, options) => {
     const bounds = (isShiny ? allBounds[`${spriteKey}-shiny`] : undefined) ?? allBounds[String(spriteKey)]
 
     const title = titleOf(p)
-    const xp = xpLine(p)
+    const name = nameOf(p)
+    const aura = auraMarks(p)
+    const level = `Lv ${p.level}`
+    const numbers = xpNumbers(p)
     const pending = pendingLine(p)
+    const evolve = evolveLine(p)
     const tools = await read($, toolsAtom)
     const agents = await read($, agentsAtom)
-    const ctx = statsLine(usage, tools, agents)
+    const stats = statsLine(usage, tools)
     const advice = adviceLine(rec, usage, cfg)
     const hide = async () => {
       await update($, hiddenAtom, () => true)
       await $.store.set(HIDDEN_KEY, true)
     }
-    const barColor = contextColor(usage?.percent, cfg)
+    const ctxColor = contextColor(usage?.percent, cfg)
     const hintOpen = await read($, hintAtom)
     const dexOpen = await read($, dexAtom)
     const isPanel = hintOpen || dexOpen
@@ -883,26 +902,17 @@ export const register: Register = (on, options) => {
     }
     const dexData = dexOpen ? dexView(save, dex, cfg) : null
     const milestone = milestoneLine(overview(save))
-    // Actions (default): what is happening now, in at most three rows, so it never outgrows Levels.
-    const tab = await read($, tabAtom)
-    const isActions = tab === 'actions'
-    const showActions = async () => {
-      await closePanel()
-      await update($, tabAtom, () => 'actions' as const)
-    }
-    const showLevels = async () => {
-      await closePanel()
-      await update($, tabAtom, () => 'levels' as const)
-    }
-    // `?? []`: a hot reload keeps the state an older module wrote, which had no list.
-    const actions = isActions ? actionsRows(await read($, activityAtom), agents.list ?? [], 3, ACTIONS_WIDTH) : []
-    const ctxPercent = usage?.percent !== undefined ? `${usage.percent}%` : '—'
 
-    // The help and the dex replace the tab's rows, cut into pages that fit maxRows: the desktop app shows no
-    // more of the band than that, with no scrollbar. Rows kept back: title, pager, advice, one spare on desktop.
+    // Left: the name plate (name, aura, level, XP bar, numbers). Right: the agents, then the session numbers.
     const isTerminal = e.surface === 'terminal'
+    const rightColumns = Math.max(24, e.props.bodyColumns - (isTerminal ? TERMINAL_SIDE_COLUMNS : DESKTOP_SIDE_COLUMNS))
+    // `?? []`: a hot reload keeps the state an older module wrote, which had no list.
+    const actions = isPanel ? [] : actionsRows(await read($, activityAtom), agents.list ?? [], ACTION_ROWS, rightColumns)
+
+    // The help and the dex take the right column's rows, cut into pages that fit maxRows: the desktop app shows no
+    // more of the band than that, with no scrollbar. Rows kept back: header, pager, advice, one spare on desktop.
     const panelBudget = Math.max(1, e.props.maxRows - (isTerminal ? 2 : 3) - (advice ? 1 : 0))
-    const panelColumns = Math.max(20, e.props.bodyColumns - (isTerminal ? 10 : 16 + COMPACT_HINT.length))
+    const panelColumns = rightColumns
     const panelText = dexData ? dexRows(dexData, isTerminal ? 99 : 2) : hintOpen ? hintRows(cfg, 99) : []
     const dexState = (r: DexRow) => (r.earned ? 'earned' : r.locked ? 'locked' : `${r.progress?.n ?? 0}/${r.progress?.goal ?? 0}`)
     const dexTitle = (r: DexRow) => `${r.earned ? '★ ' : ''}${r.name}`
@@ -922,31 +932,43 @@ export const register: Register = (on, options) => {
     const shownLegends = legends.slice(Math.max(0, slice.from - panelText.length), Math.max(0, slice.to - panelText.length))
     const panelKey = dexOpen ? 'dex' : 'hint'
 
-    if (e.surface === 'terminal') {
+    if (isTerminal) {
       const { Box, Text, Button, Image } = $.ui.resolve(e)
-      const bar = (f: number) => textBar(f, 20)
       return (
         <Box flexDirection="row" gap={2}>
           {sprite ? (
             <Image key="sprite" source={{ png: sprite }} columns={8} rows={4} alt={title} />
           ) : null}
-          <Box flexDirection="column" flexGrow={1}>
-            <Box flexDirection="row" gap={2}>
-              <Box flexGrow={1} flexDirection="row" gap={1}>
-                <Button key="tab-actions" label="Actions" plain dimColor={!isActions || isPanel} onPress={showActions} />
-                <Button key="tab-levels" label="Levels" plain dimColor={isActions || isPanel} onPress={showLevels} />
-                <Text bold wrap="truncate-end">{title}</Text>
+          <Box flexDirection="column" width={PLATE_COLUMNS} flexShrink={0}>
+            <Box flexDirection="row" justifyContent="space-between" gap={1}>
+              <Box flexDirection="row" gap={1} flexShrink={1}>
+                <Text key="name" bold wrap="truncate-end">{name}</Text>
+                {aura ? <Text key="aura" color={auraColor(p)}>{aura}</Text> : null}
                 {p.kind === 'mon' ? (
                   <Text key="rarity" color={RARITY_COLOR[p.rarity]} bold>{`[${rarityLabel(p.rarity)}]`}</Text>
                 ) : null}
-                {isActions ? <Text key="ctx" color={barColor}>{ctxPercent}</Text> : null}
-                <Button key="hint" label="!hint" plain dimColor={!hintOpen} onPress={toggleHint} />
-                <Button key="dex" label="dex" plain dimColor={!dexOpen} onPress={toggleDex} />
-                {isActions ? null : <Text dimColor wrap="truncate-end">{milestone}</Text>}
               </Box>
-              <Text key="compact-hint" color={rec.recommend ? AMBER : undefined} dimColor={!rec.recommend} bold={rec.recommend}>
-                {COMPACT_HINT}
-              </Text>
+              <Text key="level" bold>{level}</Text>
+            </Box>
+            <Box key="xp-bar" flexDirection="row">
+              <Text backgroundColor={XP_SHELL} color={AMBER} bold>{' XP '}</Text>
+              <Text backgroundColor={XP_SHELL} color={GREEN}>{textBar(p.fraction, TERMINAL_BAR_CELLS)}</Text>
+              <Text backgroundColor={XP_SHELL}>{' '}</Text>
+            </Box>
+            <Box flexDirection="row" justifyContent="space-between" gap={1}>
+              <Text key="pending" dimColor>{pending}</Text>
+              <Text key="xp" bold>{numbers}</Text>
+            </Box>
+            {evolve ? <Text key="evolve" dimColor wrap="truncate-end">{evolve}</Text> : null}
+          </Box>
+          <Box flexDirection="column" flexGrow={1}>
+            <Box flexDirection="row" gap={2}>
+              <Box flexGrow={1}>
+                <Text key="agents" bold wrap="truncate-end">{agentsLabel(agents)}</Text>
+              </Box>
+              <Text key="milestone" dimColor>{milestone}</Text>
+              <Button key="hint" label="!hint" plain dimColor={!hintOpen} onPress={toggleHint} />
+              <Button key="dex" label="dex" plain dimColor={!dexOpen} onPress={toggleDex} />
               <Button key="hide" label="×" plain dimColor role="dismiss" onPress={hide} />
             </Box>
             {isPanel ? (
@@ -965,18 +987,15 @@ export const register: Register = (on, options) => {
                   <Button key={`${panelKey}-cancel`} label="Cancel" plain onPress={closePanel} />
                 </Box>,
               ]
-            ) : isActions ? (
-              actions.map((line, i) => (
-                <Text key={`act-${i}`} dimColor={i > 0} wrap="truncate-end">{line}</Text>
-              ))
             ) : (
               [
-                <Text key="xp" color={GREEN}>{`${bar(p.fraction)} ${xp}`}</Text>,
-                <Text key="pending" dimColor wrap="truncate-end">{pending}</Text>,
-                <Text key="ctx-bar" color={barColor}>{`${bar((usage?.percent ?? 0) / 100)} ${ctx}`}</Text>,
+                ...actions.map((line, i) => (
+                  <Text key={`act-${i}`} dimColor={i > 0} wrap="truncate-end">{line}</Text>
+                )),
+                <Text key="stats" color={ctxColor} wrap="truncate-end">{stats}</Text>,
               ]
             )}
-            {advice ? <Text color={AMBER} bold>{advice}</Text> : null}
+            {advice ? <Text key="advice" color={AMBER} bold>{advice}</Text> : null}
           </Box>
         </Box>
       )
@@ -1013,20 +1032,39 @@ export const register: Register = (on, options) => {
             height={SPRITE_PX}
           />
         ) : null}
-        <Box flexDirection="column" flexGrow={1}>
+        <Box flexDirection="column" flexShrink={0} alignSelf="flex-start">
+          <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={2} width="100%">
+            <Box flexDirection="row" alignItems="center" gap={1}>
+              <Text key="name" bold>{name}</Text>
+              {aura ? <Text key="aura" color={auraColor(p)} bold>{aura}</Text> : null}
+              {p.kind === 'mon' ? (
+                <Box key="rarity" backgroundColor={RARITY_COLOR[p.rarity]}>
+                  <Text color="#FFFFFF" bold size="caption">{` ${rarityLabel(p.rarity)} `}</Text>
+                </Box>
+              ) : null}
+            </Box>
+            <Text key="level" bold>{level}</Text>
+          </Box>
+          {'Svg' in table ? (
+            <table.Svg key="xp-bar" source={xpBarSvg(p.fraction)} alt={xpLine(p)} width={XP_BAR_PX} height={XP_BAR_HEIGHT} />
+          ) : (
+            barRow(p.fraction, GREEN, 'xp-bar')
+          )}
+          <Box flexDirection="row" justifyContent="space-between" gap={2} width="100%">
+            <Text key="pending" dimColor>{pending}</Text>
+            <Text key="xp" bold tabular>{numbers}</Text>
+          </Box>
+          {evolve ? <Text key="evolve" dimColor>{evolve}</Text> : null}
+        </Box>
+        <Box flexDirection="column" flexGrow={1} alignSelf="flex-start">
           <Box flexDirection="row" alignItems="center" gap={1}>
-            <Button key="tab-actions" label="Actions" plain dimColor={!isActions || isPanel} onPress={showActions} />
-            <Button key="tab-levels" label="Levels" plain dimColor={isActions || isPanel} onPress={showLevels} />
-            <Text bold>{title}</Text>
-            {p.kind === 'mon' ? (
-              <Box key="rarity" backgroundColor={RARITY_COLOR[p.rarity]}>
-                <Text color="#FFFFFF" bold>{` ${rarityLabel(p.rarity)} `}</Text>
-              </Box>
-            ) : null}
-            {isActions ? <Text key="ctx" color={barColor}>{ctxPercent}</Text> : null}
+            <Box flexGrow={1}>
+              <Text key="agents" bold>{agentsLabel(agents)}</Text>
+            </Box>
+            <Text key="milestone" dimColor>{milestone}</Text>
             <Button key="hint" label="!hint" plain dimColor={!hintOpen} onPress={toggleHint} />
             <Button key="dex" label="dex" plain dimColor={!dexOpen} onPress={toggleDex} />
-            {isActions ? null : <Text dimColor>{milestone}</Text>}
+            <Button key="hide" label="×" plain dimColor role="dismiss" onPress={hide} />
           </Box>
           {isPanel ? (
             [
@@ -1067,24 +1105,16 @@ export const register: Register = (on, options) => {
                 <Button key={`${panelKey}-cancel`} label="Cancel" plain onPress={closePanel} />
               </Box>,
             ]
-          ) : isActions ? (
-            actions.map((line, i) => (
-              <Text key={`act-${i}`} dimColor={i > 0}>{line}</Text>
-            ))
           ) : (
             [
-              barRow(p.fraction, GREEN, 'xp-bar'),
-              <Text key="xp" dimColor>{`${xp} · ${pending}`}</Text>,
-              barRow((usage?.percent ?? 0) / 100, barColor, 'ctx-bar'),
-              <Text key="ctx" color={barColor}>{ctx}</Text>,
+              ...actions.map((line, i) => (
+                <Text key={`act-${i}`} dimColor={i > 0}>{line}</Text>
+              )),
+              <Text key="stats" color={ctxColor}>{stats}</Text>,
             ]
           )}
-          {advice ? <Text color={AMBER} bold>{advice}</Text> : null}
+          {advice ? <Text key="advice" color={AMBER} bold>{advice}</Text> : null}
         </Box>
-        <Text key="compact-hint" color={rec.recommend ? AMBER : undefined} dimColor={!rec.recommend} bold={rec.recommend}>
-          {COMPACT_HINT}
-        </Text>
-        <Button key="hide" label="×" plain dimColor role="dismiss" onPress={hide} />
       </Box>
     )
   })

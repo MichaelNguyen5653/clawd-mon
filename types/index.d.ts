@@ -104,7 +104,7 @@ export type ClawdMonTools = {
   seeded: boolean
 }
 
-/** One subagent or teammate as the Actions tab needs it. */
+/** One subagent or teammate as the agents column needs it. */
 export type ClawdMonAgent = {
   id: string
   name?: string
@@ -119,7 +119,7 @@ export type ClawdMonAgents = {
   /** null until first read. */
   running: number | null
   total: number | null
-  /** In list order; the Actions tab numbers the live ones. */
+  /** In list order; the agents column numbers the live ones. */
   list: ClawdMonAgent[]
 }
 
@@ -134,7 +134,7 @@ export type ClawdMonDoing = {
   waitingOn?: string
 }
 
-/** The Actions tab: a summary of what is happening now, never a log. */
+/** The agents column: a summary of what is happening now, never a log. */
 export type ClawdMonActivity = {
   /** Per loop: '' is the main loop, otherwise the agent id. */
   doing: Record<string, ClawdMonDoing>
@@ -162,8 +162,6 @@ declare module 'claude-code' {
       /** Per session, not shared: tools and agents of this session. */
       tools: ClawdMonTools
       agents: ClawdMonAgents
-      /** This session: the band's tab; Actions by default. */
-      tab: 'actions' | 'levels'
       activity: ClawdMonActivity
     }
   }

@@ -63,7 +63,7 @@ The sync message never reaches the model. An answer nobody is waiting for (more 
 |---|---|
 | XP source | New tokens per turn (input + output + cache writes; cache reads excluded). `xpRate` XP per 1,000 tokens (default 1). Fallback: positive context growth |
 | Pending | Tokens bank as pending. Not applied until a compact |
-| Apply | Manual `/compact` / plugin: 100%. Auto-compact: 50%, rest forfeited. The band shows `/compact to level up` (amber when recommended) |
+| Apply | Manual `/compact` / plugin: 100%. Auto-compact: 50%, rest forfeited. `!hint` opens with `/compact to level up`; the band's amber advice row says when a compact is recommended |
 | Decay | Context ≥ `dangerPercent` (80) of the auto-compact window: pending −2% per completed turn |
 | Recommend | Context ≥ `recommendPercent` (60) of the auto-compact window, or avg growth (last 5 turns) projects ≥ 80% within 3 turns |
 | Qualifying compact | Context ≥ 40% of the auto-compact window when it ran. Counts toward gates. Lower: XP still applies |
@@ -126,14 +126,15 @@ From Lv 15 the sprite stands in a scene picked by its first type (desktop). Mead
 | Snow | ice |
 | Cosmos | psychic, dragon |
 
-## Band tabs
+## Band layout
 
-Two tabs at the start of the title row (selected bright, other dim). Actions is the default each session.
+One view, no tabs: the sprite, a name plate on the left, the agents on the right.
 
-| Tab | Shows |
+| Part | Shows |
 |---|---|
-| Actions | Title row with context `62%` (no milestone). Then a summary of now, never a log: `Current action - …`, one `Agent N - [name - ]…` row per live agent. Max 3 rows; extra agents fold into `(+N more)`. Rows clipped to 72 chars. Never taller than Levels |
-| Levels | The band as before: XP and pending, context bar, agents/tools stats, `New egg (n/15)` |
+| Name plate | `Name ✦✦ [Rarity]` and `Lv N` on top (✦ = aura tier, in the type's colour; ★ legendary, ✨ shiny). An HP-style XP bar: dark rounded shell, amber `XP` tag, green fill (SVG on desktop, shaded blocks in the terminal). Then `Pending +N XP` and `into/need` (or `Ready to evolve`), then `n/m compacts → Next (Lv L)` or `Fully evolved` |
+| Agents column | Header `🤖 N running`, `New egg (n/15)`, `!hint`, `dex`, `×`. Then a summary of now, never a log: `Current action - …`, one `Agent N - [name - ]…` row per live agent. Max 3 rows; extra agents fold into `(+N more)`. Last row: `Context n% · tokens / window · Tools n used · n calls`, coloured green / amber / red by the thresholds (no context bar) |
+| Advice | Amber row under the agents when a compact is recommended |
 
 Current action: in-progress task (`TodoWrite` / `TaskUpdate`) → `Waiting on Agent N` (foreground agent) → tool label → `Thinking` (turn running) → `Idle`.
 
@@ -155,7 +156,7 @@ Agent rows with no tool in flight: `Waiting` (idle teammate), `Starting`, else t
 `/clawd-mon [show|hide|hint|dex|status|box|switch <name|#>|release <name|#> confirm|choose <name>|branch <name>|reset-all confirm]`
 
 - `show` / `hide`: band on/off. × on the band = hide.
-- `hint`: open the in-band help (same as the `!hint` button). It takes the place of the tab's rows; `▲` / `▼` turn its pages. Click `!hint` again, a tab or Cancel to hide it.
+- `hint`: open the in-band help (same as the `!hint` button). It takes the place of the agents column's rows (the name plate stays); `▲` / `▼` turn its pages. Click `!hint` again or Cancel to hide it.
 - `dex`: the catalog in the band (pages and hides like `!hint`, with the `dex` button; opening one closes the other). Header `Dex n/151 · ★ n/4`, then a counts line `Starters n/9 · Common n/59 · Uncommon n/55 · Rare n/23` (all non-legendary species by tier), then one row per legendary: silhouette and `???` until earned, lore line, goal, progress or `locked`.
 - `status`: active entry, evolution gates, days to next evolution (Pokémon only, recent daily pace), box size, egg progress N/15, lifetime totals.
 - `box`: list entries: number, active marker, name or Egg, level.

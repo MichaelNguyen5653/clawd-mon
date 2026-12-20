@@ -2,6 +2,7 @@ import { describe, expect, mock, test, type Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { activeEntry, encodeSync, newEntry, newSave, type Entry, type Save } from '../hooks/engine'
+import { GREEN, RED } from '../hooks/view'
 import { GROWTH, PALETTE_PNG, PALETTE_PNG_SHINY, SPECIES } from './fixtures'
 
 const PLUGIN = 'clawd-mon'
@@ -161,17 +162,19 @@ function hatchedEntry(id: string, speciesId: number, xp: number): Entry {
 }
 
 describe('band', () => {
-  test('desktop draws the sprite, name, level and the /compact hint', async ($, on) => {
+  test('desktop draws the sprite and a name plate: name, level, the HP-style XP bar and its numbers; no /compact hint', async ($, on) => {
     const seen = world(on)
     seen.store.set('save', mon(1, 5000, { pending: 321 }))
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
-    await ui.press({ key: 'tab-levels' })
-    expect(await ui.find({ type: 'Svg' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /Bulbasaur/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /Lv \d+/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /321/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^\/compact to level up$/ })).toBeDefined()
+    const svgs = (await ui.findAll({ type: 'Svg' })) as unknown as Array<{ props: { alt: string; source: string } }>
+    expect(svgs.map(s => s.props.alt)).toEqual([expect.stringMatching(/^Bulbasaur Lv \d+/), expect.stringMatching(/^XP \d+\/\d+$/)])
+    expect(svgs[1]!.props.source).toContain('>XP</text>')
+    expect(await ui.find({ type: 'Text', text: /^Bulbasaur$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Lv \d+$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^\d+\/\d+$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Pending \+321 XP$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /\/compact to level up/ })).toBeUndefined()
     expect(await ui.find({ key: 'hide' })).toBeDefined()
     expect(seen.spriteReads.some(p => p.endsWith('1.png'))).toBe(true)
     await ui.unmount()
@@ -182,11 +185,12 @@ describe('band', () => {
     seen.store.set('save', mon(1, 5000, { pending: 321 }))
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND })
-    await ui.press({ key: 'tab-levels' })
     expect(await ui.find({ type: 'Image' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /Bulbasaur/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Bulbasaur$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^ XP $/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^[█░]{24}$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /321/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^\/compact to level up$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /\/compact to level up/ })).toBeUndefined()
     await ui.unmount()
   })
 
@@ -210,7 +214,7 @@ describe('band', () => {
     for (const surface of ['terminal', 'desktop'] as const) {
       await $.session.start({ cwd: '.', surface, isInteractive: true })
       const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
-      expect(await ui.find({ type: 'Text', text: /Egg Lv/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^Egg \(Eevee\)$/ })).toBeDefined()
       expect(await ui.find({ type: 'Text', text: /Starter|Common|Uncommon|Rare|Legendary/ })).toBeUndefined()
       await ui.unmount()
     }
@@ -221,7 +225,8 @@ describe('band', () => {
     seen.store.set('save', make({ target: 1, chosen: true, eggStage: 1, xp: 900 }))
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND })
-    expect(await ui.find({ type: 'Text', text: /Egg Lv 2 \(Bulbasaur\)/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Egg \(Bulbasaur\)$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Lv 2$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /\d\/3|crack|hatch at/i })).toBeUndefined()
     expect(seen.spriteReads.some(p => p.endsWith('egg.png'))).toBe(true)
     await ui.unmount()
@@ -233,7 +238,6 @@ describe('band', () => {
     for (const surface of ['desktop', 'terminal'] as const) {
       await $.session.start({ cwd: '.', surface, isInteractive: true })
       const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
-      await ui.press({ key: 'tab-levels' })
       expect(await ui.find({ type: 'Text', text: /Context 62% · 124K \/ 200K/ })).toBeDefined()
       await ui.unmount()
     }
@@ -245,7 +249,7 @@ describe('band', () => {
       seen.store.set('save', make({ phase: 'mon', speciesId: 1, xp: 5000, shiny: true }))
       await $.session.start({ cwd: '.', surface, isInteractive: true })
       const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
-      expect(await ui.find({ type: 'Text', text: /Bulbasaur Lv \d+ ✨/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^Bulbasaur ✨$/ })).toBeDefined()
       const drawn = JSON.stringify(await ui.find({ type: surface === 'desktop' ? 'Svg' : 'Image' }))
       expect(drawn).toContain(PALETTE_PNG_SHINY)
       if (surface === 'desktop') expect(drawn).toContain('shiny')
@@ -274,13 +278,12 @@ describe('band', () => {
     }
   })
 
-  test('the title row shows !hint, milestone progress, and the box size when it holds more than one', async ($, on) => {
+  test('the header shows !hint, milestone progress, and the box size when it holds more than one', async ($, on) => {
     const seen = world(on)
     for (const surface of ['desktop', 'terminal'] as const) {
       seen.store.set('save', { ...mon(1, 5000, { milestone: 14 }), box: [hatchedEntry('a1', 1, 5000), newEntry('a2', 'milestone', 4), newEntry('a3', 'milestone', 4)], activeId: 'a1' })
       await $.session.start({ cwd: '.', surface, isInteractive: true })
       const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
-      await ui.press({ key: 'tab-levels' })
       expect(await ui.find({ key: 'hint' })).toBeDefined()
       expect(await ui.find({ type: 'Text', text: /New egg \(14\/15\) · Box 3/ })).toBeDefined()
       await ui.unmount()
@@ -292,7 +295,6 @@ describe('band', () => {
     seen.store.set('save', mon(1, 5000))
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
-    await ui.press({ key: 'tab-levels' })
     expect(await ui.find({ type: 'Text', text: /^New egg \(0\/15\)$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /Box \d/ })).toBeUndefined()
     await ui.unmount()
@@ -366,7 +368,7 @@ describe('band', () => {
       }
     })
 
-    test(`clicking ${panel} again hides it and brings the tab back; a tab click hides it too`, async ($, on) => {
+    test(`clicking ${panel} again hides it and brings the agents back; the name plate stays throughout`, async ($, on) => {
       const seen = world(on, 20)
       for (const [surface, maxRows] of SIZES) {
         seen.store.set('save', mon(1, 5000))
@@ -376,14 +378,11 @@ describe('band', () => {
         await ui.press({ key: panel })
         expect(await ui.find({ key: `${panel}-cancel` })).toBeDefined()
         expect(await ui.find({ type: 'Text', text: /Idle/ })).toBeUndefined()
+        expect(await ui.find({ type: 'Text', text: /^Bulbasaur$/ })).toBeDefined()
         await ui.press({ key: panel })
         expect(await ui.find({ key: `${panel}-cancel` })).toBeUndefined()
         expect(await ui.find({ type: 'Text', text: /Idle/ })).toBeDefined()
-        await ui.press({ key: panel })
-        await ui.press({ key: 'tab-levels' })
-        expect(await ui.find({ key: `${panel}-cancel` })).toBeUndefined()
-        expect(await ui.find({ type: 'Text', text: /XP/ })).toBeDefined()
-        await ui.press({ key: 'tab-actions' })
+        expect(await ui.find({ type: 'Text', text: /^Bulbasaur$/ })).toBeDefined()
         await ui.unmount()
       }
     })
@@ -483,18 +482,18 @@ describe('band', () => {
     seen.store.set('save', { ...base, box: [{ ...base.box[0]!, origin: 'legendary', target: 144 }] })
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
-    expect(await ui.find({ type: 'Text', text: /^Egg Lv 1 ★$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Egg ★$/ })).toBeDefined()
     await ui.unmount()
   })
 
-  test('the stats line shows agents and tools, seeded from the transcript, on both surfaces', async ($, on) => {
+  test('agents head the right column; the stats line under them shows context and tools, seeded from the transcript, on both surfaces', async ($, on) => {
     const seen = world(on, 62)
     seen.store.set('save', mon(1, 5000))
     for (const surface of ['desktop', 'terminal'] as const) {
       await $.session.start({ cwd: '.', surface, isInteractive: true })
       const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
-      await ui.press({ key: 'tab-levels' })
-      const line = /Context 62% · 124K \/ 200K · Agents 1 running · 2 spawned · Tools 3 avail \(1 MCP\) · 2 used · 3 calls/
+      expect(await ui.find({ type: 'Text', text: /^🤖 1 running$/ })).toBeDefined()
+      const line = /^Context 62% · 124K \/ 200K · Tools 2 used · 3 calls$/
       expect(await ui.find({ type: 'Text', text: line })).toBeDefined()
       await ui.unmount()
     }
@@ -506,8 +505,8 @@ describe('band', () => {
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     await $.tool.call({ tool: 'Grep', pattern: 'x' })
     await $.tool.call({ tool: 'Read', file_path: 'a' })
+    await settle()
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
-    await ui.press({ key: 'tab-levels' })
     expect(await ui.find({ type: 'Text', text: /3 used · 5 calls/ })).toBeDefined()
     await ui.unmount()
   })
@@ -519,18 +518,17 @@ describe('band', () => {
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     await settle()
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
-    await ui.press({ key: 'tab-levels' })
     expect(await ui.find({ type: 'Text', text: /2 used · 3 calls/ })).toBeDefined()
     await ui.unmount()
   })
 
-  test('agents and tools read n/a when the engine will not say', async ($, on) => {
+  test('agents read n/a when the engine will not list them; tools still count', async ($, on) => {
     const seen = world(on, 62, { noLists: true })
     seen.store.set('save', mon(1, 5000))
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND })
-    await ui.press({ key: 'tab-levels' })
-    expect(await ui.find({ type: 'Text', text: /Agents n\/a · Tools n\/a avail/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^🤖 n\/a$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /· Tools \d+ used · \d+ calls$/ })).toBeDefined()
     await ui.unmount()
   })
 
@@ -542,7 +540,8 @@ describe('band', () => {
     expect(A(stored).target).not.toBeNull()
     expect(A(stored).chosen).toBe(false)
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
-    expect(await ui.find({ type: 'Text', text: /^Egg Lv 1$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Egg$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Lv 1$/ })).toBeDefined()
     await ui.unmount()
   })
 
@@ -551,7 +550,8 @@ describe('band', () => {
     seen.store.set('save', mon(1, 5000))
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
-    expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+    const svgs = (await ui.findAll({ type: 'Svg' })) as unknown as Array<{ props: { alt: string } }>
+    expect(svgs.map(s => s.props.alt)).toEqual([expect.stringMatching(/^XP /)])
     expect(await ui.find({ type: 'Text', text: /Bulbasaur/ })).toBeDefined()
     await ui.unmount()
   })
@@ -563,7 +563,6 @@ describe('band', () => {
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     await settle()
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
-    await ui.press({ key: 'tab-levels' })
     expect(await ui.find({ type: 'Text', text: /Context 46% · 46K \/ 100K/ })).toBeDefined()
     await ui.unmount()
     seen.compactWindow = undefined
@@ -597,11 +596,11 @@ describe('band', () => {
     expect(seen.store.get('isHidden')).toBe(true)
     await ui.unmount()
     ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
-    expect(await ui.find({ type: 'Text', text: /^\/compact to level up$/ })).toBeUndefined()
+    expect(await ui.find({ key: 'hide' })).toBeUndefined()
     await $.command.run({ command: PLUGIN, args: 'show', ...COMMAND })
     await ui.unmount()
     ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
-    expect(await ui.find({ type: 'Text', text: /^\/compact to level up$/ })).toBeDefined()
+    expect(await ui.find({ key: 'hide' })).toBeDefined()
     await ui.unmount()
   })
 
@@ -923,109 +922,88 @@ describe('hooks', () => {
     const seen = world(on)
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
-    expect(await ui.find({ type: 'Text', text: /Egg Lv 1/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Egg$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Lv 1$/ })).toBeDefined()
     await ui.unmount()
   })
 })
 
-describe('actions tab', () => {
-  const STATS = /Context 62% · 124K \/ 200K · Agents/
+describe('agents column', () => {
+  const STATS = /^Context 62% · 124K \/ 200K · Tools/
   const ACTION_ROWS = /^(Current action|Agent \d+) - /
 
   const agentRows = async (ui: { findAll: (q: object) => Promise<unknown[]> }) => (await ui.findAll({ type: 'Text', text: ACTION_ROWS })).length
 
-  test('Actions is the default on both surfaces: Current action - Idle and the context percent', async ($, on) => {
-    const seen = world(on, 62)
-    seen.store.set('save', mon(1, 5000))
-    for (const surface of ['desktop', 'terminal'] as const) {
-      await $.session.start({ cwd: '.', surface, isInteractive: true })
-      const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
-      expect(await ui.find({ key: 'tab-actions' })).toBeDefined()
-      expect(await ui.find({ key: 'tab-levels' })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: /^Current action - Idle$/ })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: /^62%$/ })).toBeDefined()
-      // None of the Levels content is drawn.
-      expect(await ui.find({ type: 'Text', text: STATS })).toBeUndefined()
-      expect(await ui.find({ type: 'Text', text: /^Pending \+/ })).toBeUndefined()
-      expect(await ui.find({ type: 'Text', text: /^New egg \(/ })).toBeUndefined()
-      await ui.unmount()
-    }
-  })
-
-  test('the title row still has the title, rarity, !hint and dex on the Actions tab', async ($, on) => {
-    const seen = world(on)
-    seen.store.set('save', mon(1, 5000))
-    for (const surface of ['desktop', 'terminal'] as const) {
-      await $.session.start({ cwd: '.', surface, isInteractive: true })
-      const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
-      expect(await ui.find({ type: 'Text', text: /Bulbasaur Lv \d+/ })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: /Starter/ })).toBeDefined()
-      expect(await ui.find({ key: 'hint' })).toBeDefined()
-      expect(await ui.find({ key: 'dex' })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: /^\/compact to level up$/ })).toBeDefined()
-      await ui.unmount()
-    }
-  })
-
-  test('pressing Levels shows the Levels rows, pressing Actions goes back, on both surfaces', async ($, on) => {
+  test('no tabs: the name plate and the agents show together, the context as numbers with no bar, on both surfaces', async ($, on) => {
     const seen = world(on, 62)
     seen.store.set('save', mon(1, 5000, { pending: 321 }))
     for (const surface of ['desktop', 'terminal'] as const) {
       await $.session.start({ cwd: '.', surface, isInteractive: true })
       const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
-      await ui.press({ key: 'tab-levels' })
-      expect(await ui.find({ type: 'Text', text: STATS })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: /321/ })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: /^New egg \(0\/15\)$/ })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: /^Current action - / })).toBeUndefined()
-      expect(await ui.find({ type: 'Text', text: /^62%$/ })).toBeUndefined()
-      await ui.press({ key: 'tab-actions' })
+      expect(await ui.find({ key: 'tab-actions' })).toBeUndefined()
+      expect(await ui.find({ key: 'tab-levels' })).toBeUndefined()
       expect(await ui.find({ type: 'Text', text: /^Current action - Idle$/ })).toBeDefined()
-      expect(await ui.find({ type: 'Text', text: STATS })).toBeUndefined()
-      expect(await ui.find({ type: 'Text', text: /^62%$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: STATS })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^Pending \+321 XP$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^New egg \(0\/15\)$/ })).toBeDefined()
+      // Only the XP bar is a bar: no context bar, in blocks or as an Svg.
+      expect(await ui.findAll({ type: 'Text', text: /[█░]{5}/ })).toHaveLength(surface === 'terminal' ? 1 : 0)
+      if (surface === 'desktop') expect(await ui.findAll({ type: 'Svg' })).toHaveLength(2)
       await ui.unmount()
     }
   })
 
-  test('the Advice row shows on both tabs when a compact is recommended', async ($, on) => {
+  test('the plate has name, rarity and level; the header has agents, !hint, dex and ×; on both surfaces', async ($, on) => {
+    const seen = world(on)
+    seen.store.set('save', mon(1, 5000))
+    for (const surface of ['desktop', 'terminal'] as const) {
+      await $.session.start({ cwd: '.', surface, isInteractive: true })
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
+      expect(await ui.find({ type: 'Text', text: /^Bulbasaur$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /Starter/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^Lv \d+$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^🤖 \d+ running$/ })).toBeDefined()
+      expect(await ui.find({ key: 'hint' })).toBeDefined()
+      expect(await ui.find({ key: 'dex' })).toBeDefined()
+      expect(await ui.find({ key: 'hide' })).toBeDefined()
+      await ui.unmount()
+    }
+  })
+
+  test('the Advice row shows when a compact is recommended', async ($, on) => {
     const seen = world(on, 62)
     seen.store.set('save', mon(1, 5000))
     for (const surface of ['desktop', 'terminal'] as const) {
       await $.session.start({ cwd: '.', surface, isInteractive: true })
       const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
       expect(await ui.find({ type: 'Text', text: /\/compact recommended/ })).toBeDefined()
-      await ui.press({ key: 'tab-levels' })
-      expect(await ui.find({ type: 'Text', text: /\/compact recommended/ })).toBeDefined()
       await ui.unmount()
     }
   })
 
-  test('the context percent follows the thresholds in colour on the Actions tab', async ($, on) => {
+  test('the context numbers follow the thresholds in colour, now that there is no bar', async ($, on) => {
     const seen = world(on, 20)
     seen.store.set('save', mon(1, 5000))
+    const colour = async () => {
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND })
+      const stats = (await ui.find({ type: 'Text', text: /^Context \d+%/ })) as unknown as { props: { color?: string } } | undefined
+      await ui.unmount()
+      return stats?.props.color
+    }
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
-    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND })
-    expect(await ui.find({ type: 'Text', text: /^20%$/ })).toBeDefined()
-    await ui.unmount()
+    expect(await colour()).toBe(GREEN)
     await $.session.measure({ context: { tokens: 170_000, window: 200_000, percent: 85 }, rateLimits: [], changed: ['context'] })
-    const hot = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND })
-    expect(await hot.find({ type: 'Text', text: /^85%$/ })).toBeDefined()
-    await hot.unmount()
+    expect(await colour()).toBe(RED)
   })
 
-  test('terminal: the Actions band never has more rows than the Levels band, even with many agents', async ($, on) => {
+  test('terminal: at most three action rows; the rest fold into (+N more)', async ($, on) => {
     const seen = world(on, 62)
     seen.agents = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({ id, description: `job ${id}`, type: 'Explore', status: 'running' as const }))
     seen.store.set('save', mon(1, 5000))
     await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND })
-    const actions = await agentRows(ui)
-    expect(actions).toBe(3)
+    expect(await agentRows(ui)).toBe(3)
     expect(await ui.find({ type: 'Text', text: /\(\+4 more\)$/ })).toBeDefined()
-    await ui.press({ key: 'tab-levels' })
-    const levels = (await ui.findAll({ type: 'Text', text: /^[█░]{20} |^Pending \+/ })).length
-    expect(levels).toBe(3)
-    expect(actions).toBeLessThanOrEqual(levels)
     await ui.unmount()
   })
 

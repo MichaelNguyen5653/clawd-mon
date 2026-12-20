@@ -13,6 +13,10 @@ import {
   dexRows,
   HINT_COMMANDS_ONE_ROW,
   agentsLabel,
+  auraColor,
+  auraMarks,
+  evolveLine,
+  nameOf,
   statsLine,
   toolsLabel,
   contextColor,
@@ -34,7 +38,9 @@ import {
   spriteSvg,
   spriteViewBox,
   titleOf,
+  xpBarSvg,
   xpLine,
+  xpNumbers,
 } from '../hooks/view'
 import { DEX, PALETTE_PNG, PALETTE_PNG_SHINY } from './fixtures'
 
@@ -123,7 +129,59 @@ describe('egg text gives no hints', () => {
   test('a mon keeps its evolution line', async () => {
     const base = newSave()
     const s = { ...base, box: [{ ...base.box[0]!, phase: 'mon' as const, speciesId: 2, xp: DEX.growth['medium-slow'][22]!, compacts: 3 }] }
-    expect(pendingLine(progress(s, DEX))).toBe('Pending +0 XP, 3/8 compacts for Venusaur (Lv 32)')
+    expect(pendingLine(progress(s, DEX))).toBe('Pending +0 XP')
+    expect(evolveLine(progress(s, DEX))).toBe('3/8 compacts → Venusaur (Lv 32)')
+  })
+
+  test('a final form says Fully evolved; an egg keeps its next stage to itself', async () => {
+    const base = newSave()
+    const venusaur = { ...base, box: [{ ...base.box[0]!, phase: 'mon' as const, speciesId: 3, xp: DEX.growth['medium-slow'][40]! }] }
+    expect(evolveLine(progress(venusaur, DEX))).toBe('Fully evolved')
+    expect(evolveLine(progress(base, DEX))).toBe('')
+  })
+})
+
+describe('name plate', () => {
+  const at = (speciesId: number, level: number, over: Partial<Entry> = {}) => {
+    const base = newSave()
+    return progress({ ...base, box: [{ ...base.box[0]!, phase: 'mon' as const, speciesId, xp: DEX.growth['medium-slow'][level]!, ...over }] }, DEX)
+  }
+
+  test('the name carries ★ and ✨ but not the level or the aura, which the plate draws apart', async () => {
+    expect(nameOf(at(1, 12))).toBe('Bulbasaur')
+    expect(nameOf(at(1, 12, { shiny: true }))).toBe('Bulbasaur ✨')
+    expect(nameOf(progress(newSave(), DEX))).toBe('Egg')
+    const base = newSave()
+    expect(nameOf(progress({ ...base, box: [{ ...base.box[0]!, target: 1, chosen: true }] }, DEX))).toBe('Egg (Bulbasaur)')
+    expect(nameOf(progress({ ...base, box: [{ ...base.box[0]!, origin: 'legendary' as const, target: 144 }] }, DEX))).toBe('Egg ★')
+  })
+
+  test('one ✦ per aura tier in the first type\'s colour; none on an egg or below tier 1', async () => {
+    expect(auraMarks(at(1, 12))).toBe('✦✦')
+    const p = at(1, 12)
+    expect(auraColor(p)).toBe(AURA_THEMES[p.kind === 'mon' ? p.types[0]! : '']!.color)
+    expect(auraMarks(at(1, 5))).toBe('')
+    expect(auraMarks(progress(newSave(), DEX))).toBe('')
+  })
+
+  test('numbers under the bar are into/need; a full egg says Ready to evolve', async () => {
+    const p = at(1, 12)
+    expect(xpNumbers(p)).toBe(`${Math.floor(p.into)}/${Math.floor(p.need)}`)
+    expect(xpLine(p)).toBe(`XP ${xpNumbers(p)}`)
+  })
+
+  test('the XP bar is a rounded shell with an XP tag and a green fill as wide as the fraction', async () => {
+    const fillWidth = (svg: string) => Number(svg.match(/<rect x="\d+" y="4" width="([\d.]+)"[^>]*fill="#4CAF50"/)?.[1] ?? 0)
+    const half = xpBarSvg(0.5, 240, 16)
+    expect(half).toMatch(/^<svg [^>]*width="240" height="16"/)
+    expect(half).toContain('>XP</text>')
+    expect(half).toMatch(/<rect x="0.5" y="0.5" width="239" height="15" rx="7.5"/)
+    const track = 240 - 30 - 4
+    expect(fillWidth(half)).toBe(track / 2)
+    expect(fillWidth(xpBarSvg(1, 240, 16))).toBe(track)
+    expect(fillWidth(xpBarSvg(2, 240, 16))).toBe(track)
+    expect(xpBarSvg(0, 240, 16)).not.toContain('#4CAF50')
+    expect(xpBarSvg(Number.NaN, 240, 16)).not.toContain('#4CAF50')
   })
 })
 
@@ -307,30 +365,26 @@ describe('aura', () => {
 describe('session stats', () => {
   const tools = (over = {}) => ({ available: 275, mcp: 13, usedNames: Array.from({ length: 13 }, (_, i) => `t${i}`), calls: 41, seeded: true, ...over })
 
-  test('tools label: available, MCP count, distinct used, calls', async () => {
-    expect(toolsLabel(tools())).toBe('Tools 275 avail (13 MCP) · 13 used · 41 calls')
-    expect(toolsLabel(tools({ mcp: 0 }))).toBe('Tools 275 avail · 13 used · 41 calls')
-    expect(toolsLabel(tools({ available: null }))).toBe('Tools n/a avail · 13 used · 41 calls')
+  test('tools label: distinct used and calls, no total', async () => {
+    expect(toolsLabel(tools())).toBe('Tools 13 used · 41 calls')
+    expect(toolsLabel(tools({ available: null }))).toBe('Tools 13 used · 41 calls')
   })
 
-  test('agents label: running and spawned, n/a until read', async () => {
-    expect(agentsLabel({ running: 0, total: 0 })).toBe('Agents 0 running · 0 spawned')
-    expect(agentsLabel({ running: 2, total: 5 })).toBe('Agents 2 running · 5 spawned')
-    expect(agentsLabel({ running: null, total: null })).toBe('Agents n/a')
-    expect(agentsLabel({ running: 1, total: null })).toBe('Agents n/a')
+  test('agents label: a robot and the running count, n/a until read', async () => {
+    expect(agentsLabel({ running: 0, total: 0, list: [] })).toBe('🤖 0 running')
+    expect(agentsLabel({ running: 2, total: 5, list: [] })).toBe('🤖 2 running')
+    expect(agentsLabel({ running: null, total: null, list: [] })).toBe('🤖 n/a')
   })
 
-  test('one line, in the order context, agents, tools', async () => {
-    const line = statsLine({ tokens: 23_000, window: 1_000_000, percent: 2 }, tools(), { running: 0, total: 0 })
-    expect(line).toBe(
-      'Context 2% · 23K / 1M · Agents 0 running · 0 spawned · Tools 275 avail (13 MCP) · 13 used · 41 calls',
-    )
+  test('one line, in the order context, tools (agents head their own column)', async () => {
+    const line = statsLine({ tokens: 23_000, window: 1_000_000, percent: 2 }, tools())
+    expect(line).toBe('Context 2% · 23K / 1M · Tools 13 used · 41 calls')
     expect(line).not.toMatch(/\n/)
   })
 
   test('unknowns read n/a, never a guess', async () => {
-    const line = statsLine({ window: 200_000 }, tools({ available: null }), { running: null, total: null })
-    expect(line).toBe('Context n/a · — / 200K · Agents n/a · Tools n/a avail · 13 used · 41 calls')
+    const line = statsLine({ window: 200_000 }, tools({ available: null }))
+    expect(line).toBe('Context n/a · — / 200K · Tools 13 used · 41 calls')
   })
 })
 

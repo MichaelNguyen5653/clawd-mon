@@ -8,7 +8,7 @@ export const GREEN = '#4CAF50'
 export const AMBER = '#E0A030'
 export const RED = '#E5534B'
 export const TRACK = '#80808040'
-/** Where the Evolve button was: a compact is how the companion grows. */
+/** How the companion grows; the first rule in !hint. */
 export const COMPACT_HINT = '/compact to level up'
 /** Banner fill per tier; white text on each stays readable. */
 export const RARITY_COLOR: Record<Rarity, string> = {
@@ -51,20 +51,19 @@ export function contextLine(usage: ClawdMonUsage | null): string {
   return `Context ${usage.percent}% · ${formatTokens(usage.tokens)} / ${window}`
 }
 
+/** What this session did with tools: distinct tools used, and calls. */
 export function toolsLabel(t: ClawdMonTools): string {
-  const avail = t.available === null ? 'n/a' : String(t.available)
-  const mcp = t.available !== null && t.mcp > 0 ? ` (${t.mcp} MCP)` : ''
-  return `Tools ${avail} avail${mcp} · ${t.usedNames.length} used · ${t.calls} calls`
+  return `Tools ${t.usedNames.length} used · ${t.calls} calls`
 }
 
+/** The agents column's header: a robot and how many agents run now. */
 export function agentsLabel(a: ClawdMonAgents): string {
-  if (a.running === null || a.total === null) return 'Agents n/a'
-  return `Agents ${a.running} running · ${a.total} spawned`
+  return a.running === null ? '🤖 n/a' : `🤖 ${a.running} running`
 }
 
-/** The one-line session readout: context, agents, tools. */
-export function statsLine(usage: ClawdMonUsage | null, tools: ClawdMonTools, agents: ClawdMonAgents): string {
-  return [contextLine(usage), agentsLabel(agents), toolsLabel(tools)].join(' · ')
+/** The one-line session readout under the agents: context and tools (agents head that column). */
+export function statsLine(usage: ClawdMonUsage | null, tools: ClawdMonTools): string {
+  return [contextLine(usage), toolsLabel(tools)].join(' · ')
 }
 
 export function contextColor(percent: number | undefined, cfg: Pick<Config, 'recommendPercent' | 'dangerPercent'>): string {
@@ -94,10 +93,67 @@ export function xpLine(p: Progress): string {
 }
 
 export function pendingLine(p: Progress): string {
-  const pending = `Pending +${Math.floor(p.pending)} XP`
-  if (p.kind === 'egg') return pending
-  if (!p.next) return `${pending}, fully evolved`
-  return `${pending}, ${p.compacts}/${p.next.compactsNeeded} compacts for ${p.next.name} (Lv ${p.next.level})`
+  return `Pending +${Math.floor(p.pending)} XP`
+}
+
+/** Under the XP bar: how far the next evolution is. '' for an egg, which keeps its next stage a surprise. */
+export function evolveLine(p: Progress): string {
+  if (p.kind === 'egg') return ''
+  if (!p.next) return 'Fully evolved'
+  return `${p.compacts}/${p.next.compactsNeeded} compacts → ${p.next.name} (Lv ${p.next.level})`
+}
+
+// ---------- name plate and XP bar ----------
+
+/** The name on the plate: species, or Egg with a chosen target; ★ for a legendary, ✨ for a shiny. Level and aura are drawn apart. */
+export function nameOf(p: Progress): string {
+  const marks = `${p.legendary ? ' ★' : ''}${p.kind === 'mon' && p.shiny ? ' ✨' : ''}`
+  if (p.kind === 'egg') return `Egg${p.targetName ? ` (${p.targetName})` : ''}${marks}`
+  return `${p.name}${marks}`
+}
+
+/** One ✦ per aura tier, where a status screen puts the gender mark; '' below tier 1 and on an egg. */
+export function auraMarks(p: Progress): string {
+  return p.kind === 'mon' && p.aura > 0 ? '✦'.repeat(p.aura) : ''
+}
+
+/** The ✦ marks take the aura's own colour: the first type's theme. */
+export function auraColor(p: Progress): string {
+  return (p.kind === 'mon' && AURA_THEMES[p.types[0] ?? '']?.color) || GOLD
+}
+
+/** The numbers under the bar, like a status screen's HP: into/need, or Ready to evolve on a full egg. */
+export function xpNumbers(p: Progress): string {
+  if (p.kind === 'egg' && p.need <= 0) return 'Ready to evolve'
+  return `${Math.floor(p.into)}/${Math.floor(p.need)}`
+}
+
+export const XP_BAR_PX = 234
+export const XP_BAR_HEIGHT = 14
+/** The bar's shell: dark on both themes, as a status screen draws it. */
+export const XP_SHELL = '#2F3438'
+/**
+ * The XP bar as a status-screen HP bar: a dark rounded shell, an amber XP tag at its left, then a
+ * rounded track holding the green fill.
+ */
+export function xpBarSvg(fraction: number, width = XP_BAR_PX, height = XP_BAR_HEIGHT): string {
+  const f = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0))
+  // Tag and inset scale with the height: 30 px and 4 px at 16 px tall.
+  const tag = Math.round(height * 1.875)
+  const pad = height / 4
+  const trackX = tag
+  const trackW = width - trackX - pad
+  const trackH = height - 2 * pad
+  const fillW = r1(trackW * f)
+  const round = (w: number) => r1(Math.min(w, trackH) / 2)
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+    `<rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="${(height - 1) / 2}" fill="${XP_SHELL}" stroke="#1C1F22"/>` +
+    `<text x="${tag / 2}" y="${height / 2}" dy="0.36em" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="${height - 5}" font-weight="800" letter-spacing="0.5" fill="${AMBER}">XP</text>` +
+    `<rect x="${trackX}" y="${pad}" width="${trackW}" height="${trackH}" rx="${round(trackW)}" fill="${TRACK}"/>` +
+    (fillW > 0 ? `<rect x="${trackX}" y="${pad}" width="${fillW}" height="${trackH}" rx="${round(fillW)}" fill="${GREEN}"/>` : '') +
+    `</svg>`
+  )
 }
 
 /** The advice row under the bars; '' when there is nothing to say. */
@@ -171,7 +227,7 @@ function lowerFirst(s: string): string {
 }
 
 /**
- * The Actions tab: "Current action - ..." then one row per live agent, at most `budget` rows,
+ * The agents column: "Current action - ..." then one row per live agent, at most `budget` rows,
  * each clipped to `width`. Agents past the budget fold into "(+N more)" on the last row.
  */
 export function actionsRows(act: ClawdMonActivity, agents: ClawdMonAgent[], budget: number, width: number): string[] {
@@ -210,7 +266,7 @@ export function actionsRows(act: ClawdMonActivity, agents: ClawdMonAgent[], budg
 /** What the help says, without level spoilers. */
 export function hintRules(cfg: Pick<Config, 'dangerPercent'>): string[] {
   return [
-    '/compact to level up: it applies pending XP. Only compacts at 40%+ context count.',
+    `${COMPACT_HINT}: it applies pending XP. Only compacts at 40%+ context count.`,
     `Pending XP decays 2%/turn at ${cfg.dangerPercent}%+ context.`,
     'Only the active Pokémon or egg gains XP.',
     'New egg: fully evolve the active one, or every 15 counted compacts.',
