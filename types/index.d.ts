@@ -88,6 +88,16 @@ export type ClawdMonUsage = {
   window: number
   /** tokens / window, whole percent (past 100 when over); absent before the first response. */
   percent?: number
+  /** The account's 5-hour rate-limit window, drawn as the plate's HP. Absent with no reading (off a subscription, before the first response). */
+  fiveHour?: ClawdMonFiveHour
+}
+
+/** One reading of the 5-hour window. Cosmetic: nothing in the game reads it. */
+export type ClawdMonFiveHour = {
+  /** How much of the window is used, 0-100. */
+  percentUsed: number
+  /** When the window resets, ISO 8601. */
+  resetsAt?: string
 }
 
 /** Tools: what the model can call now, and what this session called. */

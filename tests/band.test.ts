@@ -2,7 +2,7 @@ import { describe, expect, mock, test, type Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { activeEntry, encodeSync, newEntry, newSave, type Entry, type Save } from '../hooks/engine'
-import { GREEN, RED } from '../hooks/view'
+import { AMBER, GREEN, RED, XP_BLUE } from '../hooks/view'
 import { GROWTH, PALETTE_PNG, PALETTE_PNG_SHINY, SPECIES } from './fixtures'
 
 const PLUGIN = 'clawd-mon'
@@ -168,7 +168,11 @@ describe('band', () => {
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
     const svgs = (await ui.findAll({ type: 'Svg' })) as unknown as Array<{ props: { alt: string; source: string } }>
-    expect(svgs.map(s => s.props.alt)).toEqual([expect.stringMatching(/^Bulbasaur Lv \d+/), expect.stringMatching(/^XP \d+\/\d+$/)])
+    expect(svgs.map(s => s.props.alt)).toEqual([
+      expect.stringMatching(/^Bulbasaur Lv \d+/),
+      expect.stringMatching(/^5-hour limit usage: no reading · XP \d+\/\d+$/),
+    ])
+    expect(svgs[1]!.props.source).toContain('>HP</text>')
     expect(svgs[1]!.props.source).toContain('>XP</text>')
     expect(await ui.find({ type: 'Text', text: /^Bulbasaur$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^Lv \d+$/ })).toBeDefined()
@@ -187,8 +191,10 @@ describe('band', () => {
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND })
     expect(await ui.find({ type: 'Image' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^Bulbasaur$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^ XP $/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^[█░]{24}$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^ HP $/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^█{24}$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^ xp $/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^━+$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /321/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /\/compact to level up/ })).toBeUndefined()
     await ui.unmount()
@@ -551,7 +557,7 @@ describe('band', () => {
     await $.session.start({ cwd: '.', surface: 'desktop', isInteractive: true })
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
     const svgs = (await ui.findAll({ type: 'Svg' })) as unknown as Array<{ props: { alt: string } }>
-    expect(svgs.map(s => s.props.alt)).toEqual([expect.stringMatching(/^XP /)])
+    expect(svgs.map(s => s.props.alt)).toEqual([expect.stringMatching(/^5-hour limit usage: no reading · XP /)])
     expect(await ui.find({ type: 'Text', text: /Bulbasaur/ })).toBeDefined()
     await ui.unmount()
   })
@@ -994,6 +1000,67 @@ describe('agents column', () => {
     expect(await colour()).toBe(GREEN)
     await $.session.measure({ context: { tokens: 170_000, window: 200_000, percent: 85 }, rateLimits: [], changed: ['context'] })
     expect(await colour()).toBe(RED)
+  })
+
+  test('HP is the 5-hour window left: green, orange at half, red at 10 and below; the last reading stays', async ($, on) => {
+    const seen = world(on, 20)
+    seen.store.set('save', mon(1, 5000))
+    const fiveHour = (percentUsed: number) => [{ kind: 'seven_day', percentUsed: 1 }, { kind: 'five_hour', percentUsed, resetsAt: new Date(2026, 11, 20, 15, 40).toISOString() }]
+    const terminal = async () => {
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', ...BAND })
+      const bar = (await ui.find({ type: 'Text', text: /^█*░*$/ })) as unknown as { props: { color?: string } }
+      const full = await ui.find({ type: 'Text', text: /^█{24}$/ })
+      const two = await ui.find({ type: 'Text', text: /^█{2}░{22}$/ })
+      await ui.unmount()
+      return { color: bar.props.color, filled: full ? 24 : two ? 2 : -1 }
+    }
+    const desktop = async () => {
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', ...BAND })
+      const svgs = (await ui.findAll({ type: 'Svg' })) as unknown as Array<{ props: { alt: string; source: string } }>
+      // The hover card: a hidden absolute Box under the bar; the surface shows it while the pointer is on the bar.
+      const card = ((await ui.findAll({ type: 'Box' })) as unknown as Array<{ props: { position?: string; display?: string }; text?: string }>)
+        .find(b => b.props.position === 'absolute' && b.props.display === 'none')
+      const tip = card?.text
+      await ui.unmount()
+      const bar = svgs.find(s => s.props.source.includes('>HP</text>'))!
+      return { alt: bar.props.alt, tip, fill: bar.props.source.match(/data-bar="hp-fill"[^>]*fill="([^"]+)"/)?.[1], xp: bar.props.source.match(/data-bar="xp-fill"[^>]*fill="([^"]+)"/)?.[1] }
+    }
+    const measure = (rateLimits: Array<{ kind: string; percentUsed: number; resetsAt?: string }>) =>
+      $.session.measure({ context: { tokens: 40_000, window: 200_000, percent: 20 }, rateLimits, changed: ['rateLimits'] })
+    await $.session.start({ cwd: '.', surface: 'terminal', isInteractive: true })
+    expect((await terminal()).color).toBe(GREEN)
+    expect((await terminal()).filled).toBe(24)
+    await measure(fiveHour(30))
+    expect((await terminal()).color).toBe(GREEN)
+    expect((await desktop()).fill).toBe(GREEN)
+    expect((await desktop()).alt).toMatch(/^HP 70% · 5-hour limit usage 30% · resets 3:40 PM · XP \d+\/\d+$/)
+    expect((await desktop()).tip).toBe('HP 70% · 5-hour limit usage 30% · resets 3:40 PM')
+    await measure(fiveHour(50))
+    expect((await terminal()).color).toBe(AMBER)
+    expect((await desktop()).fill).toBe(AMBER)
+    await measure(fiveHour(89))
+    expect((await terminal()).color).toBe(AMBER)
+    await measure(fiveHour(92))
+    expect((await terminal()).color).toBe(RED)
+    expect((await terminal()).filled).toBe(2)
+    expect((await desktop()).fill).toBe(RED)
+    expect((await desktop()).xp).toBe(XP_BLUE)
+    // A measurement with no 5-hour reading keeps the last one.
+    await measure([])
+    expect((await terminal()).color).toBe(RED)
+  })
+
+  test('XP numbers take the pending text style: dim, not bold, on both surfaces', async ($, on) => {
+    const seen = world(on)
+    seen.store.set('save', mon(1, 5000, { pending: 321 }))
+    for (const surface of ['terminal', 'desktop'] as const) {
+      await $.session.start({ cwd: '.', surface, isInteractive: true })
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...BAND })
+      const numbers = (await ui.find({ type: 'Text', text: /^\d+\/\d+$/ })) as unknown as { props: { bold?: boolean; dimColor?: boolean } }
+      expect(numbers.props.bold).toBeFalsy()
+      expect(numbers.props.dimColor).toBe(true)
+      await ui.unmount()
+    }
   })
 
   test('terminal: at most three action rows; the rest fold into (+N more)', async ($, on) => {

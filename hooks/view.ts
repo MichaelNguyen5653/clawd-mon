@@ -128,30 +128,98 @@ export function xpNumbers(p: Progress): string {
   return `${Math.floor(p.into)}/${Math.floor(p.need)}`
 }
 
-export const XP_BAR_PX = 234
-export const XP_BAR_HEIGHT = 14
-/** The bar's shell: dark on both themes, as a status screen draws it. */
-export const XP_SHELL = '#2F3438'
-/**
- * The XP bar as a status-screen HP bar: a dark rounded shell, an amber XP tag at its left, then a
- * rounded track holding the green fill.
- */
-export function xpBarSvg(fraction: number, width = XP_BAR_PX, height = XP_BAR_HEIGHT): string {
+export const BAR_PX = 234
+export const BAR_HEIGHT = 22
+/** The bars' shell: dark on both themes, as a status screen draws it. */
+export const BAR_SHELL = '#2F3438'
+/** The XP strip's one colour. */
+export const XP_BLUE = '#2D7DD2'
+
+type FiveHour = ClawdMonUsage['fiveHour']
+
+/** HP left, 0-100: what the 5-hour window has not used. Undefined with no reading. */
+export function hpLeft(fiveHour: FiveHour): number | undefined {
+  const used = fiveHour?.percentUsed
+  if (typeof used !== 'number' || !Number.isFinite(used)) return undefined
+  return 100 - Math.max(0, Math.min(100, used))
+}
+
+/** Green above half, orange down to just over 10, red at 10 and below; no reading is a fresh, green window. */
+export function hpColor(hp: number | undefined): string {
+  if (hp === undefined || hp > 50) return GREEN
+  return hp > 10 ? AMBER : RED
+}
+
+const escXml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** 3:40 PM, in this machine's local time. */
+function clockTime(d: Date): string {
+  const h = d.getHours()
+  return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+
+/** The HP bar's alt text (the plate shows no HP numbers). */
+export function hpAlt(fiveHour: FiveHour): string {
+  const hp = hpLeft(fiveHour)
+  if (hp === undefined || !fiveHour) return '5-hour limit usage: no reading'
+  const parts = [`HP ${Math.round(hp)}%`, `5-hour limit usage ${Math.round(100 - hp)}%`]
+  const reset = fiveHour.resetsAt ? new Date(fiveHour.resetsAt) : null
+  if (reset && Number.isFinite(reset.getTime())) parts.push(`resets ${clockTime(reset)}`)
+  return parts.join(' · ')
+}
+
+/** The terminal XP strip: heavy line for the fill, light line for the rest, as [fill, rest]. */
+export function thinBar(fraction: number, width: number): [string, string] {
   const f = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0))
-  // Tag and inset scale with the height: 30 px and 4 px at 16 px tall.
-  const tag = Math.round(height * 1.875)
-  const pad = height / 4
-  const trackX = tag
-  const trackW = width - trackX - pad
-  const trackH = height - 2 * pad
-  const fillW = r1(trackW * f)
-  const round = (w: number) => r1(Math.min(w, trackH) / 2)
+  const filled = Math.round(f * width)
+  return ['━'.repeat(filled), '─'.repeat(width - filled)]
+}
+
+/**
+ * The plate's bars as a status screen draws them: one dark rounded shell, a tag column with an amber HP over a
+ * small XP, the HP track (5-hour window left, in its colour) and under it a thin blue XP track.
+ * `hp` undefined (no reading) draws a full green bar. `titles` become hover tooltips on each bar's half (drawn
+ * with the Svg's `isInteractive`): the HP half covers the HP tag and track, the XP half the XP tag and strip.
+ */
+export function hpXpBarSvg(
+  hp: number | undefined,
+  xp: number,
+  width = BAR_PX,
+  height = BAR_HEIGHT,
+  titles: { hp?: string; xp?: string } = {},
+): string {
+  const h = hp === undefined ? 100 : Math.max(0, Math.min(100, Number.isFinite(hp) ? hp : 0))
+  const x = Math.max(0, Math.min(1, Number.isFinite(xp) ? xp : 0))
+  const pad = 3
+  const tag = 30
+  const gap = 2
+  const trackW = width - tag - pad
+  const inner = height - 2 * pad - gap
+  const hpH = r1((inner * 5) / 7)
+  const xpH = r1(inner - hpH)
+  const xpY = r1(pad + hpH + gap)
+  const font = 'system-ui,-apple-system,Segoe UI,sans-serif'
+  const rect = (bar: string, y: number, w: number, hh: number, fill: string) =>
+    `<rect data-bar="${bar}" x="${tag}" y="${y}" width="${w}" height="${hh}" rx="${r1(Math.min(w, hh) / 2)}" fill="${fill}"/>`
+  const hpW = r1((trackW * h) / 100)
+  const xpW = r1(trackW * x)
+  // Each half is a group with a transparent hit area, so its tooltip shows anywhere over that half.
+  const split = r1(pad + hpH + gap / 2)
+  const title = (t: string | undefined) => (t ? `<title>${escXml(t)}</title>` : '')
+  const hit = (y: number, hh: number) => `<rect x="0" y="${y}" width="${width}" height="${hh}" fill="transparent"/>`
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
-    `<rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="${(height - 1) / 2}" fill="${XP_SHELL}" stroke="#1C1F22"/>` +
-    `<text x="${tag / 2}" y="${height / 2}" dy="0.36em" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="${height - 5}" font-weight="800" letter-spacing="0.5" fill="${AMBER}">XP</text>` +
-    `<rect x="${trackX}" y="${pad}" width="${trackW}" height="${trackH}" rx="${round(trackW)}" fill="${TRACK}"/>` +
-    (fillW > 0 ? `<rect x="${trackX}" y="${pad}" width="${fillW}" height="${trackH}" rx="${round(fillW)}" fill="${GREEN}"/>` : '') +
+    `<rect x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="7" fill="${BAR_SHELL}" stroke="#1C1F22"/>` +
+    `<g data-bar="hp">${title(titles.hp)}${hit(0, split)}` +
+    `<text x="${tag / 2}" y="${r1(pad + hpH / 2)}" dy="0.36em" text-anchor="middle" font-family="${font}" font-size="10" font-weight="800" letter-spacing="0.5" fill="${AMBER}">HP</text>` +
+    rect('hp-track', pad, trackW, hpH, TRACK) +
+    (hpW > 0 ? rect('hp-fill', pad, hpW, hpH, hpColor(h)) : '') +
+    `</g>` +
+    `<g data-bar="xp">${title(titles.xp)}${hit(split, r1(height - split))}` +
+    `<text x="${tag / 2}" y="${r1(xpY + xpH / 2)}" dy="0.36em" text-anchor="middle" font-family="${font}" font-size="5.5" font-weight="700" fill="${AMBER}">XP</text>` +
+    rect('xp-track', xpY, trackW, xpH, TRACK) +
+    (xpW > 0 ? rect('xp-fill', xpY, xpW, xpH, XP_BLUE) : '') +
+    `</g>` +
     `</svg>`
   )
 }
