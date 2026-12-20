@@ -1,0 +1,1069 @@
+{
+ "3": [
+  {
+   "level": 42,
+   "sprite": "3-f1",
+   "shiny": "3-f1-shiny"
+  }
+ ],
+ "6": [
+  {
+   "level": 46,
+   "sprite": "6-f1",
+   "shiny": "6-f1-shiny"
+  }
+ ],
+ "9": [
+  {
+   "level": 46,
+   "sprite": "9-f1",
+   "shiny": "9-f1-shiny"
+  }
+ ],
+ "12": [
+  {
+   "level": 20,
+   "sprite": "12-f1",
+   "shiny": "12-f1-shiny"
+  }
+ ],
+ "15": [
+  {
+   "level": 20,
+   "sprite": "15-f1",
+   "shiny": "15-f1-shiny"
+  }
+ ],
+ "18": [
+  {
+   "level": 46,
+   "sprite": "18-f1",
+   "shiny": "18-f1-shiny"
+  }
+ ],
+ "20": [
+  {
+   "level": 30,
+   "sprite": "20-f1",
+   "shiny": "20-f1-shiny"
+  },
+  {
+   "level": 40,
+   "sprite": "20-f2",
+   "shiny": "20-f2-shiny"
+  }
+ ],
+ "22": [
+  {
+   "level": 30,
+   "sprite": "22-f1",
+   "shiny": "22-f1-shiny"
+  },
+  {
+   "level": 40,
+   "sprite": "22-f2",
+   "shiny": "22-f2-shiny"
+  }
+ ],
+ "24": [
+  {
+   "level": 32,
+   "sprite": "24-f1",
+   "shiny": "24-f1-shiny"
+  },
+  {
+   "level": 42,
+   "sprite": "24-f2",
+   "shiny": "24-f2-shiny"
+  }
+ ],
+ "26": [
+  {
+   "level": 40,
+   "sprite": "26-f1",
+   "shiny": "26-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "26-f2",
+   "shiny": "26-f2-shiny"
+  }
+ ],
+ "28": [
+  {
+   "level": 32,
+   "sprite": "28-f1",
+   "shiny": "28-f1-shiny"
+  },
+  {
+   "level": 42,
+   "sprite": "28-f2",
+   "shiny": "28-f2-shiny"
+  }
+ ],
+ "31": [
+  {
+   "level": 40,
+   "sprite": "31-f1",
+   "shiny": "31-f1-shiny"
+  }
+ ],
+ "34": [
+  {
+   "level": 40,
+   "sprite": "34-f1",
+   "shiny": "34-f1-shiny"
+  }
+ ],
+ "36": [
+  {
+   "level": 40,
+   "sprite": "36-f1",
+   "shiny": "36-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "36-f2",
+   "shiny": "36-f1-shiny"
+  }
+ ],
+ "38": [
+  {
+   "level": 40,
+   "sprite": "38-f1",
+   "shiny": "38-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "38-f2",
+   "shiny": "38-f2-shiny"
+  }
+ ],
+ "40": [
+  {
+   "level": 40,
+   "sprite": "40-f1",
+   "shiny": "40-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "40-f2",
+   "shiny": "40-f2-shiny"
+  }
+ ],
+ "42": [
+  {
+   "level": 32,
+   "sprite": "42-f1",
+   "shiny": "42-f1-shiny"
+  },
+  {
+   "level": 42,
+   "sprite": "42-f2",
+   "shiny": "42-f2-shiny"
+  }
+ ],
+ "45": [
+  {
+   "level": 40,
+   "sprite": "45-f1",
+   "shiny": "45-f1-shiny"
+  }
+ ],
+ "47": [
+  {
+   "level": 34,
+   "sprite": "47-f1",
+   "shiny": "47-f1-shiny"
+  },
+  {
+   "level": 44,
+   "sprite": "47-f2",
+   "shiny": "47-f2-shiny"
+  }
+ ],
+ "49": [
+  {
+   "level": 41,
+   "sprite": "49-f1",
+   "shiny": "49-f1-shiny"
+  },
+  {
+   "level": 51,
+   "sprite": "49-f2",
+   "shiny": "49-f2-shiny"
+  }
+ ],
+ "51": [
+  {
+   "level": 36,
+   "sprite": "51-f1",
+   "shiny": "51-f1-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "51-f2",
+   "shiny": "51-f2-shiny"
+  }
+ ],
+ "53": [
+  {
+   "level": 38,
+   "sprite": "53-f1",
+   "shiny": "53-f1-shiny"
+  },
+  {
+   "level": 48,
+   "sprite": "53-f2",
+   "shiny": "53-f2-shiny"
+  }
+ ],
+ "55": [
+  {
+   "level": 43,
+   "sprite": "55-f1",
+   "shiny": "55-f1-shiny"
+  },
+  {
+   "level": 53,
+   "sprite": "55-f2",
+   "shiny": "55-f2-shiny"
+  }
+ ],
+ "57": [
+  {
+   "level": 38,
+   "sprite": "57-f1",
+   "shiny": "57-f1-shiny"
+  },
+  {
+   "level": 48,
+   "sprite": "57-f2",
+   "shiny": "57-f2-shiny"
+  }
+ ],
+ "59": [
+  {
+   "level": 40,
+   "sprite": "59-f1",
+   "shiny": "59-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "59-f2",
+   "shiny": "59-f2-shiny"
+  }
+ ],
+ "62": [
+  {
+   "level": 40,
+   "sprite": "62-f1",
+   "shiny": "62-f1-shiny"
+  }
+ ],
+ "65": [
+  {
+   "level": 46,
+   "sprite": "65-f1",
+   "shiny": "65-f1-shiny"
+  }
+ ],
+ "68": [
+  {
+   "level": 46,
+   "sprite": "68-f1",
+   "shiny": "68-f1-shiny"
+  }
+ ],
+ "71": [
+  {
+   "level": 40,
+   "sprite": "71-f1",
+   "shiny": "71-f1-shiny"
+  }
+ ],
+ "73": [
+  {
+   "level": 40,
+   "sprite": "73-f1",
+   "shiny": "73-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "73-f2",
+   "shiny": "73-f2-shiny"
+  }
+ ],
+ "76": [
+  {
+   "level": 46,
+   "sprite": "76-f1",
+   "shiny": "76-f1-shiny"
+  }
+ ],
+ "78": [
+  {
+   "level": 50,
+   "sprite": "78-f1",
+   "shiny": "78-f1-shiny"
+  },
+  {
+   "level": 60,
+   "sprite": "78-f2",
+   "shiny": "78-f2-shiny"
+  }
+ ],
+ "80": [
+  {
+   "level": 47,
+   "sprite": "80-f1",
+   "shiny": "80-f1-shiny"
+  },
+  {
+   "level": 57,
+   "sprite": "80-f2",
+   "shiny": "80-f2-shiny"
+  }
+ ],
+ "82": [
+  {
+   "level": 40,
+   "sprite": "82-f1",
+   "shiny": "82-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "82-f2",
+   "shiny": "82-f2-shiny"
+  }
+ ],
+ "83": [
+  {
+   "level": 20,
+   "sprite": "83-f1",
+   "shiny": "83-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "83-f2",
+   "shiny": "83-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "83-f3",
+   "shiny": "83-f3-shiny"
+  }
+ ],
+ "85": [
+  {
+   "level": 41,
+   "sprite": "85-f1",
+   "shiny": "85-f1-shiny"
+  },
+  {
+   "level": 51,
+   "sprite": "85-f2",
+   "shiny": "85-f2-shiny"
+  }
+ ],
+ "87": [
+  {
+   "level": 44,
+   "sprite": "87-f1",
+   "shiny": "87-f1-shiny"
+  },
+  {
+   "level": 54,
+   "sprite": "87-f2",
+   "shiny": "87-f2-shiny"
+  }
+ ],
+ "89": [
+  {
+   "level": 48,
+   "sprite": "89-f1",
+   "shiny": "89-f1-shiny"
+  },
+  {
+   "level": 58,
+   "sprite": "89-f2",
+   "shiny": "89-f2-shiny"
+  }
+ ],
+ "91": [
+  {
+   "level": 40,
+   "sprite": "91-f1",
+   "shiny": "91-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "91-f2",
+   "shiny": "91-f2-shiny"
+  }
+ ],
+ "94": [
+  {
+   "level": 46,
+   "sprite": "94-f1",
+   "shiny": "94-f1-shiny"
+  }
+ ],
+ "95": [
+  {
+   "level": 20,
+   "sprite": "95-f1",
+   "shiny": "95-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "95-f2",
+   "shiny": "95-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "95-f3",
+   "shiny": "95-f3-shiny"
+  }
+ ],
+ "97": [
+  {
+   "level": 36,
+   "sprite": "97-f1",
+   "shiny": "97-f1-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "97-f2",
+   "shiny": "97-f2-shiny"
+  }
+ ],
+ "99": [
+  {
+   "level": 38,
+   "sprite": "99-f1",
+   "shiny": "99-f1-shiny"
+  },
+  {
+   "level": 48,
+   "sprite": "99-f2",
+   "shiny": "99-f1-shiny"
+  }
+ ],
+ "101": [
+  {
+   "level": 40,
+   "sprite": "101-f1",
+   "shiny": "101-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "101-f2",
+   "shiny": "101-f1-shiny"
+  }
+ ],
+ "103": [
+  {
+   "level": 40,
+   "sprite": "103-f1",
+   "shiny": "103-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "103-f2",
+   "shiny": "103-f2-shiny"
+  }
+ ],
+ "105": [
+  {
+   "level": 38,
+   "sprite": "105-f1",
+   "shiny": "105-f1-shiny"
+  },
+  {
+   "level": 48,
+   "sprite": "105-f2",
+   "shiny": "105-f2-shiny"
+  }
+ ],
+ "106": [
+  {
+   "level": 20,
+   "sprite": "106-f1",
+   "shiny": "106-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "106-f2",
+   "shiny": "106-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "106-f3",
+   "shiny": "106-f3-shiny"
+  }
+ ],
+ "107": [
+  {
+   "level": 20,
+   "sprite": "107-f1",
+   "shiny": "107-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "107-f2",
+   "shiny": "107-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "107-f3",
+   "shiny": "107-f3-shiny"
+  }
+ ],
+ "108": [
+  {
+   "level": 20,
+   "sprite": "108-f1",
+   "shiny": "108-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "108-f2",
+   "shiny": "108-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "108-f3",
+   "shiny": "108-f3-shiny"
+  }
+ ],
+ "110": [
+  {
+   "level": 45,
+   "sprite": "110-f1",
+   "shiny": "110-f1-shiny"
+  },
+  {
+   "level": 55,
+   "sprite": "110-f2",
+   "shiny": "110-f2-shiny"
+  }
+ ],
+ "112": [
+  {
+   "level": 52,
+   "sprite": "112-f1",
+   "shiny": "112-f1-shiny"
+  },
+  {
+   "level": 62,
+   "sprite": "112-f2",
+   "shiny": "112-f2-shiny"
+  }
+ ],
+ "113": [
+  {
+   "level": 20,
+   "sprite": "113-f1",
+   "shiny": "113-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "113-f2",
+   "shiny": "113-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "113-f3",
+   "shiny": "113-f3-shiny"
+  }
+ ],
+ "114": [
+  {
+   "level": 20,
+   "sprite": "114-f1",
+   "shiny": "114-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "114-f2",
+   "shiny": "114-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "114-f3",
+   "shiny": "114-f3-shiny"
+  }
+ ],
+ "115": [
+  {
+   "level": 20,
+   "sprite": "115-f1",
+   "shiny": "115-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "115-f2",
+   "shiny": "115-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "115-f3",
+   "shiny": "115-f3-shiny"
+  }
+ ],
+ "117": [
+  {
+   "level": 42,
+   "sprite": "117-f1",
+   "shiny": "117-f1-shiny"
+  },
+  {
+   "level": 52,
+   "sprite": "117-f2",
+   "shiny": "117-f2-shiny"
+  }
+ ],
+ "119": [
+  {
+   "level": 43,
+   "sprite": "119-f1",
+   "shiny": "119-f1-shiny"
+  },
+  {
+   "level": 53,
+   "sprite": "119-f2",
+   "shiny": "119-f2-shiny"
+  }
+ ],
+ "121": [
+  {
+   "level": 40,
+   "sprite": "121-f1",
+   "shiny": "121-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "121-f2",
+   "shiny": "121-f2-shiny"
+  }
+ ],
+ "122": [
+  {
+   "level": 20,
+   "sprite": "122-f1",
+   "shiny": "122-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "122-f2",
+   "shiny": "122-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "122-f3",
+   "shiny": "122-f3-shiny"
+  }
+ ],
+ "123": [
+  {
+   "level": 20,
+   "sprite": "123-f1",
+   "shiny": "123-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "123-f2",
+   "shiny": "123-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "123-f3",
+   "shiny": "123-f3-shiny"
+  }
+ ],
+ "124": [
+  {
+   "level": 20,
+   "sprite": "124-f1",
+   "shiny": "124-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "124-f2",
+   "shiny": "124-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "124-f3",
+   "shiny": "124-f3-shiny"
+  }
+ ],
+ "125": [
+  {
+   "level": 20,
+   "sprite": "125-f1",
+   "shiny": "125-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "125-f2",
+   "shiny": "125-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "125-f3",
+   "shiny": "125-f3-shiny"
+  }
+ ],
+ "126": [
+  {
+   "level": 20,
+   "sprite": "126-f1",
+   "shiny": "126-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "126-f2",
+   "shiny": "126-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "126-f3",
+   "shiny": "126-f3-shiny"
+  }
+ ],
+ "127": [
+  {
+   "level": 20,
+   "sprite": "127-f1",
+   "shiny": "127-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "127-f2",
+   "shiny": "127-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "127-f3",
+   "shiny": "127-f3-shiny"
+  }
+ ],
+ "128": [
+  {
+   "level": 20,
+   "sprite": "128-f1",
+   "shiny": "128-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "128-f2",
+   "shiny": "128-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "128-f3",
+   "shiny": "128-f3-shiny"
+  }
+ ],
+ "130": [
+  {
+   "level": 30,
+   "sprite": "130-f1",
+   "shiny": "130-f1-shiny"
+  },
+  {
+   "level": 40,
+   "sprite": "130-f2",
+   "shiny": "130-f1-shiny"
+  }
+ ],
+ "131": [
+  {
+   "level": 20,
+   "sprite": "131-f1",
+   "shiny": "131-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "131-f2",
+   "shiny": "131-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "131-f3",
+   "shiny": "131-f3-shiny"
+  }
+ ],
+ "132": [
+  {
+   "level": 20,
+   "sprite": "132-f1",
+   "shiny": "132-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "132-f2",
+   "shiny": "132-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "132-f3",
+   "shiny": "132-f3-shiny"
+  }
+ ],
+ "134": [
+  {
+   "level": 40,
+   "sprite": "134-f1",
+   "shiny": "134-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "134-f2",
+   "shiny": "134-f2-shiny"
+  }
+ ],
+ "135": [
+  {
+   "level": 40,
+   "sprite": "135-f1",
+   "shiny": "135-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "135-f2",
+   "shiny": "135-f2-shiny"
+  }
+ ],
+ "136": [
+  {
+   "level": 40,
+   "sprite": "136-f1",
+   "shiny": "136-f1-shiny"
+  },
+  {
+   "level": 50,
+   "sprite": "136-f2",
+   "shiny": "136-f2-shiny"
+  }
+ ],
+ "137": [
+  {
+   "level": 20,
+   "sprite": "137-f1",
+   "shiny": "137-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "137-f2",
+   "shiny": "137-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "137-f3",
+   "shiny": "137-f3-shiny"
+  }
+ ],
+ "139": [
+  {
+   "level": 50,
+   "sprite": "139-f1",
+   "shiny": "139-f1-shiny"
+  },
+  {
+   "level": 60,
+   "sprite": "139-f2",
+   "shiny": "139-f2-shiny"
+  }
+ ],
+ "141": [
+  {
+   "level": 50,
+   "sprite": "141-f1",
+   "shiny": "141-f1-shiny"
+  },
+  {
+   "level": 60,
+   "sprite": "141-f2",
+   "shiny": "141-f2-shiny"
+  }
+ ],
+ "142": [
+  {
+   "level": 20,
+   "sprite": "142-f1",
+   "shiny": "142-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "142-f2",
+   "shiny": "142-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "142-f3",
+   "shiny": "142-f3-shiny"
+  }
+ ],
+ "143": [
+  {
+   "level": 20,
+   "sprite": "143-f1",
+   "shiny": "143-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "143-f2",
+   "shiny": "143-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "143-f3",
+   "shiny": "143-f3-shiny"
+  }
+ ],
+ "144": [
+  {
+   "level": 20,
+   "sprite": "144-f1",
+   "shiny": "144-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "144-f2",
+   "shiny": "144-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "144-f3",
+   "shiny": "144-f1-shiny"
+  },
+  {
+   "level": 56,
+   "sprite": "144-f4",
+   "shiny": "144-f4-shiny"
+  },
+  {
+   "level": 66,
+   "sprite": "144-f5",
+   "shiny": "144-f1-shiny"
+  }
+ ],
+ "145": [
+  {
+   "level": 20,
+   "sprite": "145-f1",
+   "shiny": "145-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "145-f2",
+   "shiny": "145-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "145-f3",
+   "shiny": "145-f1-shiny"
+  },
+  {
+   "level": 56,
+   "sprite": "145-f4",
+   "shiny": "145-f1-shiny"
+  },
+  {
+   "level": 66,
+   "sprite": "145-f5",
+   "shiny": "145-f5-shiny"
+  }
+ ],
+ "146": [
+  {
+   "level": 20,
+   "sprite": "146-f1",
+   "shiny": "146-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "146-f2",
+   "shiny": "146-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "146-f3",
+   "shiny": "146-f1-shiny"
+  },
+  {
+   "level": 56,
+   "sprite": "146-f4",
+   "shiny": "146-f1-shiny"
+  },
+  {
+   "level": 66,
+   "sprite": "146-f5",
+   "shiny": "146-f5-shiny"
+  }
+ ],
+ "149": [
+  {
+   "level": 65,
+   "sprite": "149-f1",
+   "shiny": "149-f1-shiny"
+  }
+ ],
+ "150": [
+  {
+   "level": 20,
+   "sprite": "150-f1",
+   "shiny": "150-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "150-f2",
+   "shiny": "150-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "150-f3",
+   "shiny": "150-f2-shiny"
+  },
+  {
+   "level": 56,
+   "sprite": "150-f4",
+   "shiny": "150-f4-shiny"
+  },
+  {
+   "level": 66,
+   "sprite": "150-f5",
+   "shiny": "150-f5-shiny"
+  }
+ ],
+ "151": [
+  {
+   "level": 20,
+   "sprite": "151-f1",
+   "shiny": "151-f1-shiny"
+  },
+  {
+   "level": 36,
+   "sprite": "151-f2",
+   "shiny": "151-f2-shiny"
+  },
+  {
+   "level": 46,
+   "sprite": "151-f3",
+   "shiny": "151-f3-shiny"
+  },
+  {
+   "level": 56,
+   "sprite": "151-f4",
+   "shiny": "151-f4-shiny"
+  },
+  {
+   "level": 66,
+   "sprite": "151-f5",
+   "shiny": "151-f3-shiny"
+  }
+ ]
+}
