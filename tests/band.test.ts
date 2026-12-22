@@ -610,6 +610,23 @@ describe('band', () => {
     await ui.unmount()
   })
 
+  // The desktop app lays a band row that holds a role="dismiss" Button out as a note, and takes notes away while its
+  // own card (the task list, the next step) shows: the band would be gone for as long as Claude works.
+  test('no Button has the dismiss role, so the desktop app keeps the band up while Claude works', async ($, on) => {
+    const seen = world(on)
+    seen.store.set('save', mon(1, 5000))
+    for (const surface of ['desktop', 'terminal'] as const) {
+      await $.session.start({ cwd: '.', surface, isInteractive: true })
+      for (const band of [BAND, WORKING]) {
+        const ui = await $.ui.mount({ plugin: PLUGIN, surface, ...band })
+        const buttons = await ui.findAll({ type: 'Button' })
+        expect(buttons.map(b => b.key)).toContain('hide')
+        expect(buttons.filter(b => b.props.role !== undefined)).toEqual([])
+        await ui.unmount()
+      }
+    }
+  })
+
   test('a survey in the band slot gets out of the way', async ($, on) => {
     const seen = world(on)
     seen.store.set('save', mon(1, 5000))
