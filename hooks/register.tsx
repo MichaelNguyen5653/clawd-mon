@@ -919,6 +919,7 @@ export const register: Register = (on, options) => {
     const agents = await read($, agentsAtom)
     const stats = statsLine(usage, tools)
     const advice = adviceLine(rec, usage, cfg)
+    // × has no role="dismiss": the desktop app takes a band row holding one away while its task-list card shows.
     const hide = async () => {
       await update($, hiddenAtom, () => true)
       await $.store.set(HIDDEN_KEY, true)
@@ -1020,7 +1021,7 @@ export const register: Register = (on, options) => {
               <Box flexGrow={1}>
                 <Text key="agents" bold wrap="truncate-end">{agentsLabel(agents)}</Text>
               </Box>
-              <Button key="hide" label="×" plain dimColor role="dismiss" onPress={hide} />
+              <Button key="hide" label="×" plain dimColor onPress={hide} />
             </Box>
             {isPanel ? (
               [
@@ -1133,7 +1134,7 @@ export const register: Register = (on, options) => {
             <Box flexGrow={1}>
               <Text key="agents" bold>{agentsLabel(agents)}</Text>
             </Box>
-            <Button key="hide" label="×" plain dimColor role="dismiss" onPress={hide} />
+            <Button key="hide" label="×" plain dimColor onPress={hide} />
           </Box>
           {isPanel ? (
             [
